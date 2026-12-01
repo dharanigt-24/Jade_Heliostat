@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -647,4 +648,75 @@
     </div>
   </main>
 </body>
+=======
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="A tiny Canvas platformer about careful jumps and second chances."
+    />
+    <meta name="theme-color" content="#101714" />
+    <title>Jade Heliostat</title>
+    <link rel="stylesheet" href="styles.css" />
+    <script src="main.js" defer></script>
+  </head>
+  <body>
+    <main class="app">
+      <header class="topbar">
+        <a class="wordmark" href="./" aria-label="Jade Heliostat home">
+          <span class="wordmark-icon" aria-hidden="true">✳</span>
+          <span>JADE <span class="wordmark-light">HELIOSTAT</span></span>
+        </a>
+        <button class="restart-button" id="restart" type="button">
+          <span aria-hidden="true">↻</span> Restart
+        </button>
+      </header>
+
+      <section class="game" aria-label="Jade Heliostat platform game">
+        <div class="game-heading">
+          <div>
+            <p class="eyebrow">A LITTLE PLATFORMER</p>
+            <h1>Find your footing.</h1>
+          </div>
+          <p class="game-note">Miss a jump? The heliostat has you.</p>
+        </div>
+        <div class="canvas-frame">
+          <canvas
+            id="game"
+            aria-label="Platform game. Use the arrow keys or A and D to move, and Space or W to jump."
+            role="img"
+          >
+            Your browser does not support HTML Canvas.
+          </canvas>
+          <div class="canvas-caption" aria-hidden="true">
+            <span>JADE VALLEY</span>
+            <span>FIELD NOTES&nbsp; / &nbsp;01</span>
+          </div>
+        </div>
+        <div class="game-footer">
+          <p class="controls-copy">
+            <span class="key">←</span><span class="key">→</span> or
+            <span class="key">A</span><span class="key">D</span> move
+            <span class="control-divider">/</span>
+            <span class="key">SPACE</span> jump
+          </p>
+          <p class="status" id="status" aria-live="polite">Reach the sunlit platform.</p>
+        </div>
+        <div class="touch-controls" aria-label="Touch controls">
+          <button class="touch-button" type="button" data-control="left" aria-label="Move left">←</button>
+          <button class="touch-button" type="button" data-control="right" aria-label="Move right">→</button>
+          <button class="touch-button jump-button" type="button" data-control="jump" aria-label="Jump">JUMP</button>
+        </div>
+      </section>
+
+      <footer class="page-footer">
+        <span>BUILT WITH HTML, CSS &amp; CANVAS</span>
+        <span>TAKE YOUR TIME. TRY AGAIN.</span>
+      </footer>
+    </main>
+  </body>
+>>>>>>> adfb0baf24cd4e05a5074af925494db5e2530441
 </html>
