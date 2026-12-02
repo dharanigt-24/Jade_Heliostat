@@ -19,6 +19,9 @@ const RECEIVER = { x: 892, y: 220, radius: 20 };
 const MIRROR_STEP = Math.PI / 8;
 const BEAM_RADIUS = 16;
 const COLLECTOR_CHARGE_SECONDS = 4;
+const SWITCH_SCORE = 100;
+const COLLECTOR_SCORE = 150;
+const LEVEL_SCORE = 500;
 const sunlightCollectors = [
   { offset: -16, tilt: -0.22, minimumLight: 0.3, phase: 0.4, charge: 0 },
   { offset: 0, tilt: 0, minimumLight: 0.3, phase: 1.8, charge: 0 },
@@ -82,6 +85,10 @@ const game = {
   phase: "playing",
   levelIndex: 0,
   switchSequenceIndex: 0,
+  score: 0,
+  runTime: 0,
+  completedLevels: 0,
+  levelCompleted: false,
   elapsed: 0,
   message: "Reach the sunlit platform.",
   messageTimer: 0,
@@ -157,8 +164,14 @@ function setMessage(message, duration = 0) {
 
 function startLevel(levelIndex) {
   const level = LEVELS[levelIndex];
+  if (levelIndex === 0) {
+    game.score = 0;
+    game.runTime = 0;
+    game.completedLevels = 0;
+  }
   game.levelIndex = levelIndex;
   game.switchSequenceIndex = 0;
+  game.levelCompleted = false;
   game.phase = "playing";
   game.elapsed = 0;
   game.messageTimer = 0;
@@ -191,11 +204,18 @@ function startLevel(levelIndex) {
     counterweight.brokenAt = 0;
     counterweight.speed = baseCounterweightSpeeds[i] * level.counterweightSpeed;
   }
-  for (const collector of sunlightCollectors) collector.charge = 0;
+  for (const collector of sunlightCollectors) {
+    collector.charge = 0;
+    collector.scoreAwarded = false;
+  }
   puzzleSwitches.splice(
     0,
     puzzleSwitches.length,
-    ...level.switches.map((puzzleSwitch) => ({ ...puzzleSwitch, activated: false })),
+    ...level.switches.map((puzzleSwitch) => ({
+      ...puzzleSwitch,
+      activated: false,
+      scoreAwarded: false,
+    })),
   );
   exitGate.progress = 0;
   levelTitleElement.textContent = level.title;
@@ -380,12 +400,21 @@ function updateCollectorCharge(light, dt) {
 
     const rate = Math.min(reading.intensity / collector.minimumLight, 1.5);
     collector.charge = Math.min(1, collector.charge + (dt * rate) / COLLECTOR_CHARGE_SECONDS);
-    if (collector.charge >= 1) newlyCharged += 1;
+    if (collector.charge >= 1) {
+      newlyCharged += 1;
+      if (!collector.scoreAwarded) {
+        game.score += COLLECTOR_SCORE;
+        collector.scoreAwarded = true;
+      }
+    }
   }
 
   if (newlyCharged > 0 && game.phase === "playing") {
     const chargedCount = sunlightCollectors.filter((collector) => collector.charge >= 1).length;
-    setMessage(`Sunlight collector charged · ${chargedCount}/${sunlightCollectors.length} complete.`, 1.8);
+    setMessage(
+      `Sunlight collector charged · +${newlyCharged * COLLECTOR_SCORE} · ${chargedCount}/${sunlightCollectors.length} complete.`,
+      1.8,
+    );
   }
 }
 
@@ -483,6 +512,32 @@ function arePuzzleRequirementsMet(light) {
   return true;
 }
 
+function getLevelProgress(light) {
+  if (game.levelCompleted) return 1;
+  const level = getCurrentLevel();
+  const switchProgress = level.switchSequence
+    ? game.switchSequenceIndex / puzzleSwitches.length
+    : puzzleSwitches.filter((puzzleSwitch) => puzzleSwitch.activated).length / puzzleSwitches.length;
+  let objectiveProgress = switchProgress;
+
+  if (level.lightRequirement === "receiver") {
+    objectiveProgress = (switchProgress + Number(light.receiverLit)) / 2;
+  } else if (level.lightRequirement === "collectors") {
+    const chargedProgress = light.collectors.filter((collector) => collector.charged).length
+      / light.collectors.length;
+    objectiveProgress = (switchProgress + chargedProgress) / 2;
+  }
+
+  return Math.min(1, objectiveProgress * 0.9 + exitGate.progress * 0.1);
+}
+
+function formatTime(seconds) {
+  const wholeSeconds = Math.floor(seconds);
+  const minutes = String(Math.floor(wholeSeconds / 60)).padStart(2, "0");
+  const remainingSeconds = String(wholeSeconds % 60).padStart(2, "0");
+  return `${minutes}:${remainingSeconds}`;
+}
+
 function toggleNearbyPuzzleSwitch() {
   if (game.phase !== "playing") return;
   const puzzleSwitch = findNearbyPuzzleSwitch();
@@ -493,6 +548,7 @@ function toggleNearbyPuzzleSwitch() {
 
   const level = getCurrentLevel();
   const switchIndex = puzzleSwitches.indexOf(puzzleSwitch);
+  let justScored = false;
   if (level.switchSequence) {
     if (puzzleSwitch.activated) {
       setMessage("That switch is latched. Follow the glowing plate.", 1.8);
@@ -512,22 +568,28 @@ function toggleNearbyPuzzleSwitch() {
     puzzleSwitch.activated = !puzzleSwitch.activated;
   }
 
+  if (puzzleSwitch.activated && !puzzleSwitch.scoreAwarded) {
+    game.score += SWITCH_SCORE;
+    puzzleSwitch.scoreAwarded = true;
+    justScored = true;
+  }
+  const scoreMessage = justScored ? ` · +${SWITCH_SCORE}` : "";
   const switchCount = level.switchSequence
     ? game.switchSequenceIndex
     : puzzleSwitches.filter((item) => item.activated).length;
   if (arePuzzleRequirementsMet()) {
-    setMessage("Puzzle solved. The exit gate is opening.", 2.2);
+    setMessage(`Puzzle solved${scoreMessage}. The exit gate is opening.`, 2.2);
   } else if (switchCount === puzzleSwitches.length) {
     setMessage(
       level.lightRequirement === "receiver"
-        ? "Switch sequence set. Align the mirrors to the receiver."
-        : "Switch sequence set. Charge every sunlight collector.",
+        ? `Switch sequence set${scoreMessage}. Align the mirrors to the receiver.`
+        : `Switch sequence set${scoreMessage}. Charge every sunlight collector.`,
       2.2,
     );
   } else if (level.switchSequence) {
-    setMessage(`Switch ${switchCount}/${puzzleSwitches.length} set. Follow the glowing plate.`, 2.2);
+    setMessage(`Switch ${switchCount}/${puzzleSwitches.length} set${scoreMessage}. Follow the glowing plate.`, 2.2);
   } else if (puzzleSwitch.activated) {
-    setMessage("Switch set. Activate the other switch to open the gate.", 2.2);
+    setMessage(`Switch set${scoreMessage}. Activate the other switch to open the gate.`, 2.2);
   } else {
     setMessage("Switch released. The exit gate needs both switches.", 2.2);
   }
@@ -536,18 +598,24 @@ function toggleNearbyPuzzleSwitch() {
 function finishGame() {
   game.phase = "won";
   player.vx = 0;
+  if (!game.levelCompleted) {
+    game.levelCompleted = true;
+    game.completedLevels += 1;
+    game.score += LEVEL_SCORE;
+  }
   releaseControls();
   nextLevelButton.hidden = game.levelIndex === LEVELS.length - 1;
   setMessage(
     game.levelIndex === LEVELS.length - 1
-      ? "All three puzzle courts are complete."
-      : `${getCurrentLevel().title} complete. Continue to the next level.`,
+      ? `All three puzzle courts are complete · +${LEVEL_SCORE}.`
+      : `${getCurrentLevel().title} complete · +${LEVEL_SCORE}. Continue to the next level.`,
     0,
   );
 }
 
 function update(dt) {
   game.elapsed += dt;
+  if (game.phase !== "won") game.runTime += dt;
   if (game.phase !== "won") updateCollectorCharge(traceLightPath(), dt);
   const gateTarget = arePuzzleRequirementsMet() ? 1 : 0;
   exitGate.progress += (gateTarget - exitGate.progress) * Math.min(1, dt * 3);
@@ -1311,6 +1379,18 @@ function drawOverlay(light, spotlightPower) {
   context.fillText(`EXIT GATE  ${gateStatus}`, 22, 90);
   context.fillText(`LEVEL ${game.levelIndex + 1}/${LEVELS.length}  ${level.title.toUpperCase()}`, 22, 105);
   context.fillText(`SOLAR CYCLE  ${String(Math.floor(getSolarPhase() / (Math.PI * 2) * 100)).padStart(2, "0")}%`, 22, 120);
+  context.fillText(`SCORE  ${String(game.score).padStart(6, "0")}`, 22, 138);
+  context.fillText(`TIME  ${formatTime(game.runTime)}`, 22, 153);
+
+  const levelProgress = getLevelProgress(light);
+  context.fillText(`LEVEL PROGRESS  ${Math.round(levelProgress * 100)}%`, 22, 169);
+  context.fillStyle = "rgba(10, 18, 14, 0.8)";
+  context.fillRect(22, 176, 168, 5);
+  context.fillStyle = "#9bd5a5";
+  context.fillRect(22, 176, 168 * levelProgress, 5);
+  context.strokeStyle = "rgba(224, 232, 214, 0.35)";
+  context.lineWidth = 0.7;
+  context.strokeRect(22, 176, 168, 5);
 
   const nearbyMirror = findNearbyMirror();
   if (nearbyMirror) {
@@ -1369,6 +1449,13 @@ function drawOverlay(light, spotlightPower) {
         : "Press Enter or choose Next level.",
       WORLD.width / 2,
       308,
+    );
+    context.fillStyle = "rgba(240, 238, 227, 0.78)";
+    context.font = "12px monospace";
+    context.fillText(
+      `SCORE ${String(game.score).padStart(6, "0")}  ·  TIME ${formatTime(game.runTime)}`,
+      WORLD.width / 2,
+      340,
     );
   }
 }
