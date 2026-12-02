@@ -55,6 +55,7 @@ function resetGame() {
   player.vx = 0;
   player.vy = 0;
   player.grounded = true;
+  player.facing = 1;
   checkpoint.x = player.x;
   checkpoint.y = player.y;
   checkpoint.index = 0;
@@ -64,7 +65,7 @@ function resetGame() {
   game.rewindPath = [];
   game.rewindElapsed = 0;
   setMessage("Reach the sunlit platform.");
-  keys.jump = false;
+  releaseControls();
 }
 
 function jump() {
@@ -125,10 +126,17 @@ function update(dt) {
   player.vx = direction * (keys.run ? 360 : 250);
 
   const previousBottom = player.y + player.height;
-  player.x += player.vx * dt;
+  const maxX = WORLD.width - player.width;
+  player.x = Math.max(0, Math.min(maxX, player.x + player.vx * dt));
+  if ((player.x === 0 && player.vx < 0) || (player.x === maxX && player.vx > 0)) {
+    player.vx = 0;
+  }
   player.vy += 1450 * dt;
   player.y += player.vy * dt;
-  player.x = Math.max(0, Math.min(WORLD.width - player.width, player.x));
+  if (player.y < 0) {
+    player.y = 0;
+    player.vy = Math.max(0, player.vy);
+  }
 
   if (!player.grounded) {
     game.jumpTrail.push({ x: player.x, y: player.y });
@@ -153,6 +161,8 @@ function update(dt) {
 
       if (platform.goal) {
         game.phase = "won";
+        player.vx = 0;
+        releaseControls();
         setMessage("You made it. The valley is yours.", 0);
       } else if (platform.checkpoint > 0) {
         setMessage(`Checkpoint ${String(platform.checkpoint).padStart(2, "0")} reached.`, 1.8);
