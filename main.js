@@ -23,6 +23,11 @@ const platforms = [
   { x: 620, y: 312, width: 145, checkpoint: 2, mirror: { offset: 108, scale: 0.9, phase: 2.8, angleStep: 0, targetStep: 15 } },
   { x: 825, y: 235, width: 135, checkpoint: 3, goal: true },
 ];
+const counterweights = [
+  { anchorX: 335, anchorY: 205, length: 145, radius: 20, swing: 0.46, speed: 0.88, phase: 0.2, cracks: 1, hitUntil: 0, broken: false, brokenAt: 0 },
+  { anchorX: 582, anchorY: 180, length: 110, radius: 20, swing: 0.5, speed: 1.04, phase: 1.9, cracks: 1, hitUntil: 0, broken: false, brokenAt: 0 },
+  { anchorX: 795, anchorY: 65, length: 120, radius: 19, swing: 0.45, speed: 0.76, phase: 3.1, cracks: 1, hitUntil: 0, broken: false, brokenAt: 0 },
+];
 const keys = { left: false, right: false, jump: false, run: false };
 const player = {
   x: 76, y: 410, width: 26, height: 40, vx: 0, vy: 0, grounded: true, facing: 1,
@@ -108,6 +113,12 @@ function resetGame() {
   game.rewindElapsed = 0;
   for (const platform of platforms) {
     if (platform.mirror) platform.mirror.angleStep = 0;
+  }
+  for (const counterweight of counterweights) {
+    counterweight.cracks = 1;
+    counterweight.hitUntil = 0;
+    counterweight.broken = false;
+    counterweight.brokenAt = 0;
   }
   setMessage("Reach the sunlit platform.");
   releaseControls();
@@ -304,6 +315,41 @@ function updateRewind(dt) {
   }
 }
 
+function getCounterweightPosition(counterweight) {
+  const angle = Math.sin(game.elapsed * counterweight.speed + counterweight.phase) * counterweight.swing;
+  return {
+    x: counterweight.anchorX + Math.sin(angle) * counterweight.length,
+    y: counterweight.anchorY + Math.cos(angle) * counterweight.length,
+  };
+}
+
+function checkCounterweightCollisions() {
+  for (const counterweight of counterweights) {
+    if (counterweight.broken || game.elapsed < counterweight.hitUntil) continue;
+
+    const position = getCounterweightPosition(counterweight);
+    const closestX = Math.max(player.x, Math.min(position.x, player.x + player.width));
+    const closestY = Math.max(player.y, Math.min(position.y, player.y + player.height));
+    if (Math.hypot(position.x - closestX, position.y - closestY) > counterweight.radius) continue;
+
+    counterweight.cracks += 1;
+    counterweight.hitUntil = game.elapsed + 1.2;
+    if (counterweight.cracks >= 3) {
+      counterweight.broken = true;
+      counterweight.brokenAt = game.elapsed;
+    }
+
+    startRewind();
+    setMessage(
+      counterweight.broken
+        ? "The counterweight shatters. Rewinding your jump…"
+        : "A stone counterweight cracks. Rewinding your jump…",
+      1.8,
+    );
+    return;
+  }
+}
+
 function update(dt) {
   game.elapsed += dt;
 
@@ -371,6 +417,9 @@ function update(dt) {
   } else {
     player.grounded = false;
   }
+
+  checkCounterweightCollisions();
+  if (game.phase === "rewinding") return;
 
   if (player.y > WORLD.height + 80) {
     startRewind();
@@ -602,6 +651,103 @@ function drawSunlightCollector(collector, reading) {
 function drawSunlightCollectors(light) {
   for (let i = 0; i < sunlightCollectors.length; i += 1) {
     drawSunlightCollector(sunlightCollectors[i], light.collectors[i]);
+  }
+}
+
+function drawCounterweights() {
+  const crackLines = [
+    [[-4, -15], [-1, -9], [-5, -4], [2, 0], [-1, 7], [4, 14]],
+    [[10, -10], [5, -4], [10, 1], [5, 7]],
+  ];
+
+  for (const counterweight of counterweights) {
+    const position = getCounterweightPosition(counterweight);
+    if (counterweight.broken) {
+      const age = game.elapsed - counterweight.brokenAt;
+      if (age >= 0.8) continue;
+      context.save();
+      context.globalAlpha = 1 - age / 0.8;
+      for (let i = 0; i < 5; i += 1) {
+        const angle = i * Math.PI * 2 / 5;
+        const drift = age * (18 + i * 4);
+        const x = position.x + Math.cos(angle) * (8 + drift);
+        const y = position.y + Math.sin(angle) * (8 + drift) + age * age * 45;
+        context.fillStyle = i % 2 ? "#777968" : "#aaa48a";
+        context.beginPath();
+        context.moveTo(x, y - 4);
+        context.lineTo(x + 4, y + 3);
+        context.lineTo(x - 3, y + 2);
+        context.closePath();
+        context.fill();
+      }
+      context.restore();
+      continue;
+    }
+
+    const { anchorX, anchorY, radius } = counterweight;
+    const rotation = Math.sin(game.elapsed * counterweight.speed + counterweight.phase) * 0.08;
+    const chainEndY = position.y - radius * 0.72;
+    context.save();
+    context.fillStyle = "#505344";
+    context.fillRect(anchorX - 10, anchorY - 5, 20, 10);
+    context.fillStyle = "#c0aa74";
+    context.beginPath();
+    context.arc(anchorX, anchorY, 2.2, 0, Math.PI * 2);
+    context.fill();
+
+    context.strokeStyle = "#3e463b";
+    context.lineWidth = 3;
+    context.beginPath();
+    context.moveTo(anchorX, anchorY);
+    context.lineTo(position.x, chainEndY);
+    context.stroke();
+    for (let link = 1; link < 7; link += 1) {
+      const progress = link / 7;
+      const x = anchorX + (position.x - anchorX) * progress;
+      const y = anchorY + (chainEndY - anchorY) * progress;
+      context.strokeStyle = link % 2 ? "#8f9078" : "#555c4c";
+      context.lineWidth = 1.4;
+      context.beginPath();
+      context.ellipse(x, y, 2.4, 3.2, rotation, 0, Math.PI * 2);
+      context.stroke();
+    }
+
+    context.translate(position.x, position.y);
+    context.rotate(rotation);
+    const stone = context.createRadialGradient(-radius * 0.35, -radius * 0.4, 2, 0, 0, radius);
+    stone.addColorStop(0, "#aaa58b");
+    stone.addColorStop(0.52, "#777968");
+    stone.addColorStop(1, "#454d42");
+    context.fillStyle = stone;
+    context.beginPath();
+    context.arc(0, 0, radius, 0, Math.PI * 2);
+    context.fill();
+    context.strokeStyle = "rgba(197, 190, 155, 0.65)";
+    context.lineWidth = 1.3;
+    context.stroke();
+
+    context.fillStyle = "rgba(42, 48, 39, 0.42)";
+    context.beginPath();
+    context.arc(-7, -5, 2.2, 0, Math.PI * 2);
+    context.arc(8, 8, 1.7, 0, Math.PI * 2);
+    context.fill();
+
+    for (let crack = 0; crack < counterweight.cracks; crack += 1) {
+      const points = crackLines[crack];
+      context.beginPath();
+      context.moveTo(points[0][0], points[0][1]);
+      for (let point = 1; point < points.length; point += 1) {
+        context.lineTo(points[point][0], points[point][1]);
+      }
+      context.strokeStyle = "#34392f";
+      context.lineWidth = 2;
+      context.lineJoin = "bevel";
+      context.stroke();
+      context.strokeStyle = "rgba(208, 198, 164, 0.48)";
+      context.lineWidth = 0.7;
+      context.stroke();
+    }
+    context.restore();
   }
 }
 
@@ -902,6 +1048,7 @@ function render() {
   const light = traceLightPath();
   drawBackground();
   drawPlatforms(light);
+  drawCounterweights();
   drawPlayer();
   const spotlightPower = drawSpotlight(light);
   drawOverlay(light, spotlightPower);
