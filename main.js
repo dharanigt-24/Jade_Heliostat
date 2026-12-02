@@ -7,10 +7,11 @@ const WORLD = { width: 960, height: 540 };
 const SUN = { x: 744, y: 128 };
 const RECEIVER = { x: 892, y: 220, radius: 20 };
 const MIRROR_STEP = Math.PI / 8;
+const BEAM_RADIUS = 16;
 const sunlightCollectors = [
-  { offset: -16, tilt: -0.22, chargeAt: 1, phase: 0.4 },
-  { offset: 0, tilt: 0, chargeAt: 2, phase: 1.8 },
-  { offset: 16, tilt: 0.22, chargeAt: 3, phase: 3.1 },
+  { offset: -16, tilt: -0.22, minimumLight: 0.3, phase: 0.4 },
+  { offset: 0, tilt: 0, minimumLight: 0.3, phase: 1.8 },
+  { offset: 16, tilt: 0.22, minimumLight: 0.3, phase: 3.1 },
 ];
 const platforms = [
   { x: 0, y: 450, width: 295, checkpoint: 0, mirror: { offset: 228, scale: 0.84, phase: 0.3, angleStep: 0, targetStep: 15 } },
@@ -146,8 +147,9 @@ function rotateMirror(mirror, direction) {
   const light = traceLightPath();
   const ray = light.rays.find((item) => item.platform.mirror === mirror);
   const total = mirrorCount();
+  const chargedCollectors = light.collectors.filter((collector) => collector.sufficient).length;
   setMessage(
-    `${ray && ray.hit ? (ray.isReceiver ? "Receiver illuminated" : "Beam reached next tablet") : "Mirror turned"} · ${light.linked}/${total} links lit.`,
+    `${ray && ray.hit ? (ray.isReceiver ? "Receiver illuminated" : "Beam reached next tablet") : "Mirror turned"} · ${chargedCollectors}/${light.collectors.length} collectors charged.`,
     1.8,
   );
 }
@@ -186,8 +188,15 @@ function getMirrorOptics(platform, source, target, targetRadius) {
     && perpendicularSquared <= targetRadius ** 2
     ? targetProjection - Math.sqrt(Math.max(0, targetRadius ** 2 - perpendicularSquared))
     : null;
+  const incidence = Math.abs(projection);
+  const attenuation = Math.exp(-incomingLength / 8000);
+  const reflectivity = 0.88 + 0.12 * incidence;
+  const aperture = hitDistance === null
+    ? 1
+    : 0.85 + 0.15 * Math.max(0, 1 - perpendicularSquared / targetRadius ** 2);
+  const energy = attenuation * reflectivity * aperture;
 
-  return { origin, direction, targetProjection, hitDistance };
+  return { origin, direction, targetProjection, hitDistance, energy };
 }
 
 function traceLightPath() {
@@ -203,9 +212,10 @@ function traceLightPath() {
     const nextPlatform = mirrors[i + 1];
     const target = nextPlatform ? getMirrorCenter(nextPlatform) : RECEIVER;
     const targetRadius = nextPlatform ? 22 * nextPlatform.mirror.scale : RECEIVER.radius;
+    const sourceEnergy = i === 0 ? 1 : rays[i - 1].energy;
 
     if (!active) {
-      rays.push({ platform, origin, active: false, hit: false });
+      rays.push({ platform, origin, active: false, hit: false, energy: 0 });
       continue;
     }
 
@@ -218,6 +228,7 @@ function traceLightPath() {
       direction: optics.direction,
       targetProjection: optics.targetProjection,
       hitDistance: optics.hitDistance,
+      energy: sourceEnergy * optics.energy,
       active: true,
       hit,
       isReceiver: !nextPlatform,
@@ -231,7 +242,30 @@ function traceLightPath() {
     }
   }
 
-  return { rays, linked, receiverLit: linked === mirrors.length };
+  const finalRay = rays[rays.length - 1];
+  const collectors = sunlightCollectors.map((collector) => {
+    let intensity = 0;
+    if (finalRay && finalRay.active) {
+      const target = {
+        x: RECEIVER.x + collector.offset,
+        y: platforms[platforms.length - 1].y - 14,
+      };
+      const vector = { x: target.x - finalRay.origin.x, y: target.y - finalRay.origin.y };
+      const projection = vector.x * finalRay.direction.x + vector.y * finalRay.direction.y;
+      const perpendicularSquared = vector.x ** 2 + vector.y ** 2 - projection ** 2;
+      const apertureRadius = 8;
+      if (projection > 0 && perpendicularSquared <= (BEAM_RADIUS + apertureRadius) ** 2) {
+        intensity = finalRay.energy * Math.exp(-perpendicularSquared / (2 * BEAM_RADIUS ** 2));
+      }
+    }
+
+    return {
+      intensity,
+      sufficient: intensity >= collector.minimumLight,
+    };
+  });
+
+  return { rays, linked, receiverLit: Boolean(finalRay && finalRay.hit), collectors };
 }
 
 function startRewind() {
@@ -513,8 +547,9 @@ function drawHeliostat(platform, ray) {
   context.restore();
 }
 
-function drawSunlightCollector(collector, lightCount) {
-  const charged = lightCount >= collector.chargeAt;
+function drawSunlightCollector(collector, reading) {
+  const charged = reading.sufficient;
+  const brightness = Math.min(reading.intensity / collector.minimumLight, 1);
   const pulse = (Math.sin(game.elapsed * 2.2 + collector.phase) + 1) / 2;
   const x = RECEIVER.x + collector.offset;
   const y = platforms[platforms.length - 1].y;
@@ -553,16 +588,16 @@ function drawSunlightCollector(collector, lightCount) {
   context.stroke();
   context.fillStyle = charged ? "#f5d992" : "#8fa98a";
   context.shadowColor = charged ? "#f5d992" : "transparent";
-  context.shadowBlur = charged ? 7 + pulse * 8 : 0;
+  context.shadowBlur = charged ? 4 + pulse * 7 * brightness : 0;
   context.beginPath();
-  context.arc(0, -14, charged ? 2.3 + pulse * 0.6 : 1.7, 0, Math.PI * 2);
+  context.arc(0, -14, charged ? 2 + pulse * 0.5 * brightness : 1.7, 0, Math.PI * 2);
   context.fill();
   context.restore();
 }
 
 function drawSunlightCollectors(light) {
-  for (const collector of sunlightCollectors) {
-    drawSunlightCollector(collector, light.linked);
+  for (let i = 0; i < sunlightCollectors.length; i += 1) {
+    drawSunlightCollector(sunlightCollectors[i], light.collectors[i]);
   }
 }
 
@@ -757,10 +792,13 @@ function drawPlayer() {
 }
 
 function drawOverlay() {
+  const light = traceLightPath();
+  const chargedCollectors = light.collectors.filter((collector) => collector.sufficient).length;
   context.textAlign = "left";
   context.fillStyle = "rgba(224, 232, 214, 0.72)";
   context.font = "10px monospace";
-  context.fillText(`LIGHT PATH  ${alignedMirrorCount()}/${mirrorCount()}`, 22, 30);
+  context.fillText(`LIGHT PATH  ${light.linked}/${mirrorCount()}`, 22, 30);
+  context.fillText(`COLLECTORS  ${chargedCollectors}/${light.collectors.length}`, 22, 45);
 
   const nearbyMirror = findNearbyMirror();
   if (nearbyMirror) {
