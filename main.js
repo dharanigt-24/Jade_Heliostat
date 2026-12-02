@@ -8,9 +8,9 @@ const SUN = { x: 744, y: 128 };
 const RECEIVER = { x: 892, y: 220, radius: 20 };
 const MIRROR_STEP = Math.PI / 8;
 const platforms = [
-  { x: 0, y: 450, width: 295, checkpoint: 0, mirror: { offset: 228, scale: 0.84, phase: 0.3, mountAngle: -0.018, angleStep: 0 } },
-  { x: 375, y: 382, width: 170, checkpoint: 1, mirror: { offset: 132, scale: 0.78, phase: 1.7, mountAngle: -0.166, angleStep: 0 } },
-  { x: 620, y: 312, width: 145, checkpoint: 2, mirror: { offset: 108, scale: 0.9, phase: 2.8, mountAngle: -0.138, angleStep: 0 } },
+  { x: 0, y: 450, width: 295, checkpoint: 0, mirror: { offset: 228, scale: 0.84, phase: 0.3, angleStep: 0, targetStep: 15 } },
+  { x: 375, y: 382, width: 170, checkpoint: 1, mirror: { offset: 132, scale: 0.78, phase: 1.7, angleStep: 0, targetStep: 15 } },
+  { x: 620, y: 312, width: 145, checkpoint: 2, mirror: { offset: 108, scale: 0.9, phase: 2.8, angleStep: 0, targetStep: 15 } },
   { x: 825, y: 235, width: 135, checkpoint: 3, goal: true },
 ];
 const keys = { left: false, right: false, jump: false, run: false };
@@ -27,6 +27,35 @@ const game = {
   rewindPath: [],
   rewindElapsed: 0,
 };
+
+function getMirrorCenter(platform) {
+  return {
+    x: platform.x + platform.mirror.offset,
+    y: platform.y - 30 * platform.mirror.scale,
+  };
+}
+
+function configureMirrorMounts() {
+  const mirrors = platforms.filter((platform) => platform.mirror);
+  let source = SUN;
+
+  for (let i = 0; i < mirrors.length; i += 1) {
+    const platform = mirrors[i];
+    const origin = getMirrorCenter(platform);
+    const target = i + 1 < mirrors.length ? getMirrorCenter(mirrors[i + 1]) : RECEIVER;
+    const sourceAngle = Math.atan2(source.y - origin.y, source.x - origin.x);
+    const targetAngle = Math.atan2(target.y - origin.y, target.x - origin.x);
+    const normalAngle = Math.atan2(
+      Math.sin(sourceAngle) + Math.sin(targetAngle),
+      Math.cos(sourceAngle) + Math.cos(targetAngle),
+    );
+    const mountAngle = normalAngle - platform.mirror.targetStep * MIRROR_STEP;
+    platform.mirror.mountAngle = Math.atan2(Math.sin(mountAngle), Math.cos(mountAngle));
+    source = origin;
+  }
+}
+
+configureMirrorMounts();
 
 let pixelRatio = 1;
 let lastFrame = 0;
@@ -99,8 +128,7 @@ function findNearbyMirror() {
 }
 
 function alignedMirrorCount() {
-  return platforms.reduce((count, platform) =>
-    count + Number(Boolean(platform.mirror && getMirrorOptics(platform).receiverDistance !== null)), 0);
+  return traceLightPath().linked;
 }
 
 function mirrorCount() {
@@ -110,12 +138,11 @@ function mirrorCount() {
 function rotateMirror(mirror, direction) {
   if (game.phase !== "playing") return;
   mirror.angleStep = (mirror.angleStep + direction + 16) % 16;
-  const aligned = platforms.some((platform) =>
-    platform.mirror === mirror && getMirrorOptics(platform).receiverDistance !== null);
-  const count = alignedMirrorCount();
+  const light = traceLightPath();
+  const ray = light.rays.find((item) => item.platform.mirror === mirror);
   const total = mirrorCount();
   setMessage(
-    `${aligned ? "Mirror aligned" : "Mirror turned"} · ${count}/${total} heliostats aimed.`,
+    `${ray && ray.hit ? (ray.isReceiver ? "Receiver illuminated" : "Beam reached next tablet") : "Mirror turned"} · ${light.linked}/${total} links lit.`,
     1.8,
   );
 }
@@ -130,17 +157,14 @@ function rotateNearbyMirror(direction) {
   rotateMirror(nearby.mirror, direction);
 }
 
-function getMirrorOptics(platform) {
+function getMirrorOptics(platform, source, target, targetRadius) {
   const mirror = platform.mirror;
-  const origin = {
-    x: platform.x + mirror.offset,
-    y: platform.y - 30 * mirror.scale,
-  };
-  const sunVector = { x: SUN.x - origin.x, y: SUN.y - origin.y };
-  const sunDistance = Math.hypot(sunVector.x, sunVector.y);
+  const origin = getMirrorCenter(platform);
+  const incomingVector = { x: origin.x - source.x, y: origin.y - source.y };
+  const incomingLength = Math.hypot(incomingVector.x, incomingVector.y);
   const incoming = {
-    x: -sunVector.x / sunDistance,
-    y: -sunVector.y / sunDistance,
+    x: incomingVector.x / incomingLength,
+    y: incomingVector.y / incomingLength,
   };
   const normalAngle = mirror.mountAngle + mirror.angleStep * MIRROR_STEP;
   const normal = { x: Math.cos(normalAngle), y: Math.sin(normalAngle) };
@@ -149,16 +173,60 @@ function getMirrorOptics(platform) {
     x: incoming.x - 2 * projection * normal.x,
     y: incoming.y - 2 * projection * normal.y,
   };
-  const receiverVector = { x: RECEIVER.x - origin.x, y: RECEIVER.y - origin.y };
-  const receiverProjection = receiverVector.x * direction.x + receiverVector.y * direction.y;
-  const receiverOffsetSquared = receiverVector.x ** 2 + receiverVector.y ** 2;
-  const perpendicularSquared = receiverOffsetSquared - receiverProjection ** 2;
-  const receiverDistance = receiverProjection > 0
-    && perpendicularSquared <= RECEIVER.radius ** 2
-    ? receiverProjection - Math.sqrt(RECEIVER.radius ** 2 - perpendicularSquared)
+  const targetVector = { x: target.x - origin.x, y: target.y - origin.y };
+  const targetProjection = targetVector.x * direction.x + targetVector.y * direction.y;
+  const targetOffsetSquared = targetVector.x ** 2 + targetVector.y ** 2;
+  const perpendicularSquared = targetOffsetSquared - targetProjection ** 2;
+  const hitDistance = targetProjection > 0
+    && perpendicularSquared <= targetRadius ** 2
+    ? targetProjection - Math.sqrt(Math.max(0, targetRadius ** 2 - perpendicularSquared))
     : null;
 
-  return { origin, direction, receiverDistance };
+  return { origin, direction, targetProjection, hitDistance };
+}
+
+function traceLightPath() {
+  const mirrors = platforms.filter((platform) => platform.mirror);
+  const rays = [];
+  let source = SUN;
+  let active = true;
+  let linked = 0;
+
+  for (let i = 0; i < mirrors.length; i += 1) {
+    const platform = mirrors[i];
+    const origin = getMirrorCenter(platform);
+    const nextPlatform = mirrors[i + 1];
+    const target = nextPlatform ? getMirrorCenter(nextPlatform) : RECEIVER;
+    const targetRadius = nextPlatform ? 22 * nextPlatform.mirror.scale : RECEIVER.radius;
+
+    if (!active) {
+      rays.push({ platform, origin, active: false, hit: false });
+      continue;
+    }
+
+    const optics = getMirrorOptics(platform, source, target, targetRadius);
+    const hit = optics.hitDistance !== null;
+    rays.push({
+      platform,
+      source,
+      origin,
+      direction: optics.direction,
+      targetProjection: optics.targetProjection,
+      hitDistance: optics.hitDistance,
+      active: true,
+      hit,
+      isReceiver: !nextPlatform,
+    });
+
+    if (hit) {
+      linked += 1;
+      source = origin;
+    } else {
+      active = false;
+    }
+  }
+
+  return { rays, linked, receiverLit: linked === mirrors.length };
 }
 
 function startRewind() {
@@ -329,38 +397,41 @@ function drawBackground() {
   context.fill();
 }
 
-function drawHeliostat(platform) {
+function drawHeliostat(platform, ray) {
   const { mirror } = platform;
-  const { origin, direction, receiverDistance } = getMirrorOptics(platform);
   const { scale, phase, angleStep, mountAngle } = mirror;
   const glintX = Math.sin(game.elapsed * 1.3 + phase) * 5;
-  const aligned = receiverDistance !== null;
+  const aligned = ray.hit;
 
-  context.save();
-  context.beginPath();
-  context.moveTo(SUN.x, SUN.y);
-  context.lineTo(origin.x, origin.y);
-  context.strokeStyle = "rgba(246, 220, 145, 0.12)";
-  context.lineWidth = 1;
-  context.setLineDash([5, 8]);
-  context.stroke();
+  if (ray.active) {
+    context.save();
+    context.beginPath();
+    context.moveTo(ray.source.x, ray.source.y);
+    context.lineTo(ray.origin.x, ray.origin.y);
+    context.strokeStyle = "rgba(246, 220, 145, 0.2)";
+    context.lineWidth = 1;
+    context.setLineDash([5, 8]);
+    context.stroke();
 
-  context.beginPath();
-  context.moveTo(origin.x, origin.y);
-  const beamLength = receiverDistance === null ? 190 : receiverDistance;
-  context.lineTo(
-    origin.x + direction.x * beamLength,
-    origin.y + direction.y * beamLength,
-  );
-  context.strokeStyle = aligned ? "rgba(246, 220, 145, 0.9)" : "rgba(125, 196, 158, 0.35)";
-  context.lineWidth = aligned ? 2 : 1;
-  context.setLineDash(aligned ? [] : [4, 5]);
-  if (aligned) {
-    context.shadowColor = "rgba(246, 220, 145, 0.8)";
-    context.shadowBlur = 9;
+    context.beginPath();
+    context.moveTo(ray.origin.x, ray.origin.y);
+    const beamLength = ray.hit
+      ? ray.hitDistance
+      : Math.max(50, Math.min(ray.targetProjection, 220));
+    context.lineTo(
+      ray.origin.x + ray.direction.x * beamLength,
+      ray.origin.y + ray.direction.y * beamLength,
+    );
+    context.strokeStyle = aligned ? "rgba(246, 220, 145, 0.9)" : "rgba(125, 196, 158, 0.35)";
+    context.lineWidth = aligned ? 2 : 1;
+    context.setLineDash(aligned ? [] : [4, 5]);
+    if (aligned) {
+      context.shadowColor = "rgba(246, 220, 145, 0.8)";
+      context.shadowBlur = 9;
+    }
+    context.stroke();
+    context.restore();
   }
-  context.stroke();
-  context.restore();
 
   context.save();
   context.translate(platform.x + mirror.offset, platform.y);
@@ -438,6 +509,9 @@ function drawHeliostat(platform) {
 }
 
 function drawPlatforms() {
+  const light = traceLightPath();
+  let mirrorIndex = 0;
+
   for (const platform of platforms) {
     context.fillStyle = platform.goal ? "#c8a966" : "#769a69";
     context.fillRect(platform.x, platform.y, platform.width, 9);
@@ -455,27 +529,27 @@ function drawPlatforms() {
     }
 
     if (platform.mirror) {
-      drawHeliostat(platform);
+      drawHeliostat(platform, light.rays[mirrorIndex]);
+      mirrorIndex += 1;
     }
   }
 
-  const lightCount = alignedMirrorCount();
   context.save();
-  context.strokeStyle = lightCount > 0 ? "rgba(246, 220, 145, 0.9)" : "rgba(195, 177, 115, 0.45)";
+  context.strokeStyle = light.receiverLit ? "rgba(246, 220, 145, 0.9)" : "rgba(195, 177, 115, 0.45)";
   context.lineWidth = 1.5;
   context.beginPath();
   context.arc(RECEIVER.x, RECEIVER.y, 12, 0, Math.PI * 2);
   context.stroke();
-  context.fillStyle = lightCount === mirrorCount() ? "#f4d98f" : "#6e704f";
+  context.fillStyle = light.receiverLit ? "#f4d98f" : "#6e704f";
   context.beginPath();
-  context.arc(RECEIVER.x, RECEIVER.y, lightCount === mirrorCount() ? 5 : 3, 0, Math.PI * 2);
+  context.arc(RECEIVER.x, RECEIVER.y, light.receiverLit ? 5 : 3, 0, Math.PI * 2);
   context.fill();
-  if (lightCount > 0) {
+  if (light.receiverLit) {
     context.shadowColor = "#f4d98f";
-    context.shadowBlur = 12 + lightCount * 3;
-    context.fillStyle = `rgba(244, 217, 143, ${0.14 + lightCount * 0.12})`;
+    context.shadowBlur = 18;
+    context.fillStyle = "rgba(244, 217, 143, 0.5)";
     context.beginPath();
-    context.arc(RECEIVER.x, RECEIVER.y, 8 + lightCount * 2, 0, Math.PI * 2);
+    context.arc(RECEIVER.x, RECEIVER.y, 14, 0, Math.PI * 2);
     context.fill();
   }
   context.restore();
@@ -627,7 +701,7 @@ function drawOverlay() {
   context.textAlign = "left";
   context.fillStyle = "rgba(224, 232, 214, 0.72)";
   context.font = "10px monospace";
-  context.fillText(`TABLETS  ${alignedMirrorCount()}/${mirrorCount()}`, 22, 30);
+  context.fillText(`LIGHT PATH  ${alignedMirrorCount()}/${mirrorCount()}`, 22, 30);
 
   const nearbyMirror = findNearbyMirror();
   if (nearbyMirror) {
