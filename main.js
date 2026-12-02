@@ -7,6 +7,12 @@ const levelNoteElement = document.querySelector("#level-note");
 const levelTitleElement = document.querySelector("#level-title");
 const levelSelectorElement = document.querySelector("#level-select");
 const progressNoticeElement = document.querySelector("#progress-notice");
+const pauseButton = document.querySelector("#pause");
+const pauseIconElement = document.querySelector("#pause-icon");
+const pauseLabelElement = document.querySelector("#pause-label");
+const pauseOverlayElement = document.querySelector("#pause-overlay");
+const resumeButton = document.querySelector("#resume-game");
+const restartPausedButton = document.querySelector("#restart-paused");
 
 const WORLD = { width: 960, height: 540 };
 const spotlightCanvas = document.createElement("canvas");
@@ -103,6 +109,7 @@ const game = {
   jumpTrail: [],
   rewindPath: [],
   rewindElapsed: 0,
+  pausedPhase: null,
 };
 const progression = loadProgress();
 
@@ -150,6 +157,7 @@ configureMirrorMounts();
 let pixelRatio = 1;
 let lastFrame = 0;
 let audioContext = null;
+let focusBeforePause = null;
 
 function resizeCanvas() {
   const bounds = canvas.getBoundingClientRect();
@@ -341,6 +349,7 @@ function startLevel(levelIndex, resetRun = levelIndex === 0) {
   game.switchSequenceIndex = 0;
   game.levelCompleted = false;
   game.phase = "playing";
+  game.pausedPhase = null;
   game.elapsed = 0;
   game.messageTimer = 0;
   game.jumpTrail = [];
@@ -389,13 +398,59 @@ function startLevel(levelIndex, resetRun = levelIndex === 0) {
   levelTitleElement.textContent = level.title;
   levelNoteElement.textContent = level.description;
   nextLevelButton.hidden = true;
+  syncPauseControls();
   renderLevelSelector();
   setMessage(level.startMessage);
   releaseControls();
 }
 
 function resetGame() {
+  const wasPaused = game.phase === "paused";
+  focusBeforePause = null;
   startLevel(0);
+  if (wasPaused) restartButton.focus();
+}
+
+function syncPauseControls() {
+  const paused = game.phase === "paused";
+  pauseButton.hidden = game.phase === "won";
+  pauseButton.setAttribute("aria-label", paused ? "Resume game" : "Pause game");
+  pauseButton.setAttribute("aria-pressed", String(paused));
+  pauseIconElement.textContent = paused ? "▶" : "Ⅱ";
+  pauseLabelElement.textContent = paused ? "Resume" : "Pause";
+  pauseOverlayElement.hidden = !paused;
+}
+
+function pauseGame() {
+  if (game.phase !== "playing" && game.phase !== "rewinding") return;
+  game.pausedPhase = game.phase;
+  game.phase = "paused";
+  focusBeforePause = document.activeElement;
+  releaseControls();
+  syncPauseControls();
+  resumeButton.focus();
+}
+
+function resumeGame() {
+  if (game.phase !== "paused") return;
+  game.phase = game.pausedPhase === "rewinding" ? "rewinding" : "playing";
+  game.pausedPhase = null;
+  syncPauseControls();
+  const returnFocus = focusBeforePause;
+  focusBeforePause = null;
+  if (returnFocus && returnFocus !== document.body && returnFocus.isConnected) {
+    returnFocus.focus();
+  } else {
+    pauseButton.focus();
+  }
+}
+
+function togglePause() {
+  if (game.phase === "paused") {
+    resumeGame();
+  } else {
+    pauseGame();
+  }
 }
 
 function jump() {
@@ -773,7 +828,9 @@ function toggleNearbyPuzzleSwitch() {
 
 function finishGame() {
   game.phase = "won";
+  game.pausedPhase = null;
   player.vx = 0;
+  syncPauseControls();
   playSound("complete");
   if (!game.levelCompleted) {
     game.levelCompleted = true;
@@ -797,6 +854,7 @@ function finishGame() {
 }
 
 function update(dt) {
+  if (game.phase === "paused") return;
   game.elapsed += dt;
   if (game.phase !== "won") game.runTime += dt;
   if (game.phase !== "won") updateCollectorCharge(traceLightPath(), dt);
@@ -1721,6 +1779,7 @@ function frame(timestamp) {
 }
 
 function setControl(control, pressed) {
+  if (game.phase === "paused" && pressed) return;
   if (control === "jump" || control === "interact") {
     if (pressed) keys[control] = true;
     return;
@@ -1731,10 +1790,20 @@ function setControl(control, pressed) {
 function handleKeyDown(event) {
   unlockAudio();
   const key = event.key.toLowerCase();
-  const controls = ["arrowleft", "arrowright", "arrowup", " ", "a", "d", "w", "shift", "e", "q", "f", "enter"];
+  const controls = ["arrowleft", "arrowright", "arrowup", " ", "a", "d", "w", "shift", "e", "q", "f", "enter", "p", "escape", "r"];
   if (controls.includes(key)) event.preventDefault();
 
-  if (key === "enter" && game.phase === "won" && game.levelIndex < LEVELS.length - 1) {
+  if ((key === "p" || key === "escape") && !event.repeat) {
+    togglePause();
+    return;
+  }
+  if (key === "r" && !event.repeat) {
+    resetGame();
+    return;
+  }
+  if (game.phase === "paused") return;
+
+  if (key === "enter" && game.phase === "won" && game.levelIndex < getUnlockedLevel()) {
     startLevel(game.levelIndex + 1);
     return;
   }
@@ -1799,6 +1868,9 @@ restartButton.addEventListener("click", () => {
   unlockAudio();
   resetGame();
 });
+pauseButton.addEventListener("click", togglePause);
+resumeButton.addEventListener("click", resumeGame);
+restartPausedButton.addEventListener("click", resetGame);
 nextLevelButton.addEventListener("click", () => {
   unlockAudio();
   if (game.phase === "won" && game.levelIndex < getUnlockedLevel()) {

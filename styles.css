@@ -114,6 +114,11 @@ button {
   font-size: 17px;
 }
 
+.pause-icon {
+  color: var(--jade);
+  font-size: 15px !important;
+}
+
 .game {
   width: 100%;
   margin: auto;
@@ -230,6 +235,68 @@ h1 {
   box-shadow: 0 24px 80px rgba(0, 0, 0, 0.3);
 }
 
+.pause-overlay {
+  position: absolute;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(8, 15, 11, 0.82);
+  backdrop-filter: blur(3px);
+  inset: 0;
+}
+
+.pause-overlay[hidden] {
+  display: none;
+}
+
+.pause-dialog {
+  width: min(100%, 380px);
+  padding: 28px;
+  border: 1px solid rgba(201, 218, 185, 0.25);
+  border-radius: 8px;
+  background: rgba(20, 34, 26, 0.94);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.32);
+  text-align: center;
+}
+
+.pause-dialog .eyebrow {
+  margin-bottom: 12px;
+}
+
+.pause-dialog h2 {
+  margin: 0;
+  color: #f0eee3;
+  font-family: "Space Grotesk", sans-serif;
+  font-size: clamp(24px, 4vw, 32px);
+  font-weight: 500;
+  letter-spacing: -0.04em;
+}
+
+.pause-dialog > p:not(.eyebrow) {
+  color: #a3ada1;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.pause-actions {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.resume-button {
+  border-color: rgba(155, 213, 165, 0.55);
+  background: rgba(155, 213, 165, 0.1);
+}
+
+.pause-hint {
+  margin: 16px 0 0;
+  font-family: var(--mono);
+  font-size: 9px !important;
+}
+
 #game {
   display: block;
   width: 100%;
@@ -325,6 +392,16 @@ a:focus-visible {
 
   .restart-button {
     padding-inline: 8px;
+  }
+
+  .pause-button {
+    width: 38px;
+    justify-content: center;
+    padding-inline: 0;
+  }
+
+  .pause-button-label {
+    display: none;
   }
 
   .game {

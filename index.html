@@ -21,7 +21,11 @@
         </a>
         <div class="topbar-actions">
           <button class="restart-button" id="next-level" type="button" hidden>Next level</button>
-          <button class="restart-button" id="restart" type="button">
+          <button class="restart-button pause-button" id="pause" type="button" aria-label="Pause game" aria-pressed="false" aria-keyshortcuts="P Escape">
+            <span class="pause-icon" id="pause-icon" aria-hidden="true">Ⅱ</span>
+            <span class="pause-button-label" id="pause-label">Pause</span>
+          </button>
+          <button class="restart-button" id="restart" type="button" aria-keyshortcuts="R">
             <span aria-hidden="true">↻</span> Restart
           </button>
         </div>
@@ -45,6 +49,18 @@
           >
             Your browser does not support HTML Canvas.
           </canvas>
+          <div class="pause-overlay" id="pause-overlay" aria-label="Game paused" aria-live="polite" hidden>
+            <div class="pause-dialog">
+              <p class="eyebrow">GAME PAUSED</p>
+              <h2>Take a breath</h2>
+              <p>Sunlight, hazards, and your timer are paused.</p>
+              <div class="pause-actions">
+                <button class="restart-button resume-button" id="resume-game" type="button">Resume</button>
+                <button class="restart-button" id="restart-paused" type="button">Restart run</button>
+              </div>
+              <p class="pause-hint">Press P or Escape to resume · R to restart</p>
+            </div>
+          </div>
           <div class="canvas-caption" aria-hidden="true">
             <span>JADE VALLEY</span>
             <span>FIELD NOTES&nbsp; / &nbsp;01</span>
