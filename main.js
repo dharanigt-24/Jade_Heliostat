@@ -4,6 +4,10 @@ const statusElement = document.querySelector("#status");
 const restartButton = document.querySelector("#restart");
 
 const WORLD = { width: 960, height: 540 };
+const spotlightCanvas = document.createElement("canvas");
+spotlightCanvas.width = WORLD.width;
+spotlightCanvas.height = WORLD.height;
+const spotlightContext = spotlightCanvas.getContext("2d");
 const SUN = { x: 744, y: 128 };
 const RECEIVER = { x: 892, y: 220, radius: 20 };
 const MIRROR_STEP = Math.PI / 8;
@@ -601,8 +605,7 @@ function drawSunlightCollectors(light) {
   }
 }
 
-function drawPlatforms() {
-  const light = traceLightPath();
+function drawPlatforms(light) {
   let mirrorIndex = 0;
 
   for (const platform of platforms) {
@@ -647,6 +650,66 @@ function drawPlatforms() {
     context.fill();
   }
   context.restore();
+}
+
+function getSpotlightPower(light) {
+  const collectedEnergy = light.collectors.reduce((total, collector) =>
+    total + (collector.sufficient ? collector.intensity : 0), 0);
+  return Math.min(1, collectedEnergy / (sunlightCollectors.length * 0.6));
+}
+
+function traceSpotlightCone(targetContext, angle, radius) {
+  const halfAngle = 0.34;
+  targetContext.beginPath();
+  targetContext.moveTo(RECEIVER.x, RECEIVER.y);
+  targetContext.arc(
+    RECEIVER.x,
+    RECEIVER.y,
+    radius,
+    angle - halfAngle,
+    angle + halfAngle,
+  );
+  targetContext.closePath();
+}
+
+function drawSpotlight(light) {
+  const power = getSpotlightPower(light);
+  if (power <= 0) return power;
+
+  const angle = Math.PI + Math.sin(game.elapsed * 0.55) * 0.82;
+  const radius = 1000;
+  const layer = spotlightContext;
+  layer.clearRect(0, 0, WORLD.width, WORLD.height);
+  layer.globalCompositeOperation = "source-over";
+  layer.fillStyle = `rgba(5, 11, 8, ${0.24 * power})`;
+  layer.fillRect(0, 0, WORLD.width, WORLD.height);
+
+  layer.save();
+  layer.globalCompositeOperation = "destination-out";
+  traceSpotlightCone(layer, angle, radius);
+  layer.clip();
+  const reveal = layer.createRadialGradient(RECEIVER.x, RECEIVER.y, 0, RECEIVER.x, RECEIVER.y, radius);
+  reveal.addColorStop(0, `rgba(255, 255, 255, ${0.98 * power})`);
+  reveal.addColorStop(0.35, `rgba(255, 255, 255, ${0.72 * power})`);
+  reveal.addColorStop(1, `rgba(255, 255, 255, ${0.12 * power})`);
+  layer.fillStyle = reveal;
+  layer.fillRect(0, 0, WORLD.width, WORLD.height);
+  layer.restore();
+
+  context.save();
+  context.drawImage(spotlightCanvas, 0, 0);
+  context.globalCompositeOperation = "screen";
+  traceSpotlightCone(context, angle, radius);
+  context.clip();
+  const glow = context.createRadialGradient(RECEIVER.x, RECEIVER.y, 4, RECEIVER.x, RECEIVER.y, radius);
+  glow.addColorStop(0, `rgba(246, 224, 169, ${0.18 * power})`);
+  glow.addColorStop(0.28, `rgba(230, 207, 151, ${0.09 * power})`);
+  glow.addColorStop(1, "rgba(230, 207, 151, 0)");
+  context.fillStyle = glow;
+  context.fillRect(0, 0, WORLD.width, WORLD.height);
+  context.restore();
+
+  return power;
 }
 
 function drawPlayer() {
@@ -791,14 +854,14 @@ function drawPlayer() {
   context.restore();
 }
 
-function drawOverlay() {
-  const light = traceLightPath();
+function drawOverlay(light, spotlightPower) {
   const chargedCollectors = light.collectors.filter((collector) => collector.sufficient).length;
   context.textAlign = "left";
   context.fillStyle = "rgba(224, 232, 214, 0.72)";
   context.font = "10px monospace";
   context.fillText(`LIGHT PATH  ${light.linked}/${mirrorCount()}`, 22, 30);
   context.fillText(`COLLECTORS  ${chargedCollectors}/${light.collectors.length}`, 22, 45);
+  context.fillText(`SPOTLIGHT  ${spotlightPower > 0 ? "ACTIVE" : "OFF"}`, 22, 60);
 
   const nearbyMirror = findNearbyMirror();
   if (nearbyMirror) {
@@ -835,10 +898,12 @@ function drawOverlay() {
 
 function render() {
   context.clearRect(0, 0, WORLD.width, WORLD.height);
+  const light = traceLightPath();
   drawBackground();
-  drawPlatforms();
+  drawPlatforms(light);
   drawPlayer();
-  drawOverlay();
+  const spotlightPower = drawSpotlight(light);
+  drawOverlay(light, spotlightPower);
 }
 
 function frame(timestamp) {
