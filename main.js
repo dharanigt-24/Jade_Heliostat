@@ -22,6 +22,11 @@ const COLLECTOR_CHARGE_SECONDS = 4;
 const SWITCH_SCORE = 100;
 const COLLECTOR_SCORE = 150;
 const LEVEL_SCORE = 500;
+const CLOUDS = [
+  { x: 90, y: 76, width: 82, speed: 4, phase: 0 },
+  { x: 410, y: 116, width: 66, speed: 2.8, phase: 1.7 },
+  { x: 720, y: 90, width: 94, speed: 3.4, phase: 3.2 },
+];
 const sunlightCollectors = [
   { offset: -16, tilt: -0.22, minimumLight: 0.3, phase: 0.4, charge: 0 },
   { offset: 0, tilt: 0, minimumLight: 0.3, phase: 1.8, charge: 0 },
@@ -140,6 +145,7 @@ configureMirrorMounts();
 
 let pixelRatio = 1;
 let lastFrame = 0;
+let audioContext = null;
 
 function resizeCanvas() {
   const bounds = canvas.getBoundingClientRect();
@@ -160,6 +166,66 @@ function setMessage(message, duration = 0) {
   game.message = message;
   game.messageTimer = duration;
   statusElement.textContent = message;
+}
+
+function unlockAudio() {
+  const AudioContextConstructor = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContextConstructor) return;
+  if (!audioContext) audioContext = new AudioContextConstructor();
+  if (audioContext.state === "suspended") {
+    audioContext.resume().catch((error) => console.error("Audio context could not resume.", error));
+  }
+}
+
+function playTone(startFrequency, endFrequency, duration, waveform, volume, delay = 0) {
+  if (!audioContext) return;
+  const startTime = audioContext.currentTime + delay;
+  const oscillator = audioContext.createOscillator();
+  const envelope = audioContext.createGain();
+  oscillator.type = waveform;
+  oscillator.frequency.setValueAtTime(startFrequency, startTime);
+  oscillator.frequency.exponentialRampToValueAtTime(Math.max(1, endFrequency), startTime + duration);
+  envelope.gain.setValueAtTime(0.0001, startTime);
+  envelope.gain.exponentialRampToValueAtTime(volume, startTime + 0.015);
+  envelope.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+  oscillator.connect(envelope);
+  envelope.connect(audioContext.destination);
+  oscillator.onended = () => {
+    oscillator.disconnect();
+    envelope.disconnect();
+  };
+  oscillator.start(startTime);
+  oscillator.stop(startTime + duration + 0.02);
+}
+
+function playSound(effect) {
+  if (!audioContext) return;
+  if (effect === "jump") {
+    playTone(250, 380, 0.12, "triangle", 0.025);
+  } else if (effect === "mirror") {
+    playTone(470, 760, 0.16, "sine", 0.018);
+  } else if (effect === "switch-on") {
+    playTone(360, 500, 0.14, "triangle", 0.025);
+    playTone(520, 720, 0.18, "sine", 0.02, 0.08);
+  } else if (effect === "switch-off") {
+    playTone(460, 300, 0.16, "triangle", 0.02);
+  } else if (effect === "wrong") {
+    playTone(210, 125, 0.2, "triangle", 0.025);
+  } else if (effect === "collector") {
+    playTone(620, 920, 0.28, "sine", 0.028);
+    playTone(780, 1040, 0.24, "triangle", 0.014, 0.08);
+  } else if (effect === "impact") {
+    playTone(125, 58, 0.22, "triangle", 0.04);
+  } else if (effect === "rewind") {
+    playTone(560, 190, 0.34, "sine", 0.022);
+  } else if (effect === "gate") {
+    playTone(260, 440, 0.38, "triangle", 0.025);
+    playTone(440, 660, 0.32, "sine", 0.018, 0.12);
+  } else if (effect === "complete") {
+    playTone(523, 523, 0.2, "sine", 0.026);
+    playTone(659, 659, 0.22, "sine", 0.026, 0.12);
+    playTone(784, 784, 0.34, "sine", 0.03, 0.24);
+  }
 }
 
 function startLevel(levelIndex) {
@@ -234,6 +300,7 @@ function jump() {
   player.vy = -565;
   player.grounded = false;
   game.jumpTrail = [{ x: player.x, y: player.y }];
+  playSound("jump");
 }
 
 function findNearbyMirror() {
@@ -264,6 +331,7 @@ function mirrorCount() {
 function rotateMirror(mirror, direction) {
   if (game.phase !== "playing") return;
   mirror.angleStep = (mirror.angleStep + direction + 16) % 16;
+  playSound("mirror");
   const light = traceLightPath();
   const ray = light.rays.find((item) => item.platform.mirror === mirror);
   const total = mirrorCount();
@@ -410,6 +478,7 @@ function updateCollectorCharge(light, dt) {
   }
 
   if (newlyCharged > 0 && game.phase === "playing") {
+    playSound("collector");
     const chargedCount = sunlightCollectors.filter((collector) => collector.charge >= 1).length;
     setMessage(
       `Sunlight collector charged · +${newlyCharged * COLLECTOR_SCORE} · ${chargedCount}/${sunlightCollectors.length} complete.`,
@@ -422,6 +491,7 @@ function startRewind() {
   game.phase = "rewinding";
   game.rewindElapsed = 0;
   game.rewindPath = [...game.jumpTrail, { x: player.x, y: player.y }].reverse();
+  playSound("rewind");
   setMessage("Rewinding your last jump…");
 }
 
@@ -469,6 +539,7 @@ function checkCounterweightCollisions() {
 
     counterweight.cracks += 1;
     counterweight.hitUntil = game.elapsed + 1.2;
+    playSound("impact");
     if (counterweight.cracks >= 3) {
       counterweight.broken = true;
       counterweight.brokenAt = game.elapsed;
@@ -558,6 +629,7 @@ function toggleNearbyPuzzleSwitch() {
     if (switchIndex !== level.switchSequence[game.switchSequenceIndex]) {
       game.switchSequenceIndex = 0;
       for (const item of puzzleSwitches) item.activated = false;
+      playSound("wrong");
       setMessage("Wrong order. The sequence reset to the glowing plate.", 2.2);
       return;
     }
@@ -567,6 +639,7 @@ function toggleNearbyPuzzleSwitch() {
   } else {
     puzzleSwitch.activated = !puzzleSwitch.activated;
   }
+  playSound(puzzleSwitch.activated ? "switch-on" : "switch-off");
 
   if (puzzleSwitch.activated && !puzzleSwitch.scoreAwarded) {
     game.score += SWITCH_SCORE;
@@ -598,6 +671,7 @@ function toggleNearbyPuzzleSwitch() {
 function finishGame() {
   game.phase = "won";
   player.vx = 0;
+  playSound("complete");
   if (!game.levelCompleted) {
     game.levelCompleted = true;
     game.completedLevels += 1;
@@ -618,7 +692,9 @@ function update(dt) {
   if (game.phase !== "won") game.runTime += dt;
   if (game.phase !== "won") updateCollectorCharge(traceLightPath(), dt);
   const gateTarget = arePuzzleRequirementsMet() ? 1 : 0;
+  const previousGateProgress = exitGate.progress;
   exitGate.progress += (gateTarget - exitGate.progress) * Math.min(1, dt * 3);
+  if (previousGateProgress < 0.98 && exitGate.progress >= 0.98) playSound("gate");
 
   if (keys.interact) {
     keys.interact = false;
@@ -735,6 +811,8 @@ function drawBackground(sun) {
   context.fillStyle = glow;
   context.fillRect(0, 0, WORLD.width, 400);
 
+  drawDriftingClouds();
+
   context.strokeStyle = "rgba(221, 231, 207, 0.055)";
   context.lineWidth = 1;
   context.beginPath();
@@ -775,6 +853,56 @@ function drawBackground(sun) {
   context.lineTo(960, 540);
   context.lineTo(0, 540);
   context.fill();
+  drawFloatingPollen();
+}
+
+function drawDriftingClouds() {
+  context.save();
+  context.fillStyle = "rgba(211, 221, 201, 0.075)";
+  for (const cloud of CLOUDS) {
+    const span = WORLD.width + cloud.width * 2;
+    const x = ((cloud.x + game.elapsed * cloud.speed) % span + span) % span - cloud.width;
+    const y = cloud.y + Math.sin(game.elapsed * 0.22 + cloud.phase) * 3;
+    context.beginPath();
+    context.ellipse(x, y, cloud.width * 0.34, 5, 0, 0, Math.PI * 2);
+    context.ellipse(x + cloud.width * 0.3, y - 4, cloud.width * 0.28, 7, 0, 0, Math.PI * 2);
+    context.ellipse(x + cloud.width * 0.58, y, cloud.width * 0.36, 5, 0, 0, Math.PI * 2);
+    context.fill();
+  }
+  context.restore();
+}
+
+function drawFloatingPollen() {
+  for (let i = 0; i < 24; i += 1) {
+    const x = (i * 53 + game.elapsed * (4 + (i % 4) * 2)) % WORLD.width;
+    const baseY = 48 + (i * 79) % 340;
+    const y = baseY + Math.sin(game.elapsed * 0.7 + i * 1.9) * 7;
+    const alpha = 0.12 + ((Math.sin(game.elapsed * 1.1 + i) + 1) / 2) * 0.22;
+    context.fillStyle = `rgba(239, 218, 154, ${alpha})`;
+    context.beginPath();
+    context.arc(x, y, 0.8 + (i % 3) * 0.3, 0, Math.PI * 2);
+    context.fill();
+  }
+}
+
+function drawSwayingReeds(platform, platformIndex) {
+  context.save();
+  context.lineWidth = 1.4;
+  context.lineCap = "round";
+  context.strokeStyle = "rgba(153, 183, 117, 0.8)";
+  for (let side = 0; side < 2; side += 1) {
+    const baseX = side === 0 ? platform.x + 13 : platform.x + platform.width - 13;
+    for (let blade = 0; blade < 3; blade += 1) {
+      const phase = game.elapsed * 1.35 + platformIndex * 1.7 + side * 2 + blade * 0.8;
+      const sway = Math.sin(phase) * 3.2;
+      const height = 9 + (blade % 2) * 4;
+      context.beginPath();
+      context.moveTo(baseX, platform.y);
+      context.quadraticCurveTo(baseX + sway * 0.35, platform.y - height * 0.65, baseX + sway, platform.y - height);
+      context.stroke();
+    }
+  }
+  context.restore();
 }
 
 function drawHeliostat(platform, ray) {
@@ -1114,6 +1242,7 @@ function drawCounterweights() {
 
 function drawPlatforms(light) {
   let mirrorIndex = 0;
+  let platformIndex = 0;
 
   for (const platform of platforms) {
     context.fillStyle = platform.goal ? "#c8a966" : "#769a69";
@@ -1123,6 +1252,8 @@ function drawPlatforms(light) {
     context.fillStyle = "rgba(237, 232, 198, 0.14)";
     context.fillRect(platform.x + 8, platform.y + 16, Math.max(8, platform.width * 0.24), 2);
     context.fillRect(platform.x + platform.width * 0.64, platform.y + 25, Math.max(8, platform.width * 0.16), 2);
+    drawSwayingReeds(platform, platformIndex);
+    platformIndex += 1;
 
     if (platform.checkpoint > 0 || platform.goal) {
       context.fillStyle = platform.goal ? "#f0d48f" : "#add4a2";
@@ -1489,6 +1620,7 @@ function setControl(control, pressed) {
 }
 
 function handleKeyDown(event) {
+  unlockAudio();
   const key = event.key.toLowerCase();
   const controls = ["arrowleft", "arrowright", "arrowup", " ", "a", "d", "w", "shift", "e", "q", "f", "enter"];
   if (controls.includes(key)) event.preventDefault();
@@ -1525,6 +1657,7 @@ function releaseControls() {
 }
 
 function handleCanvasPointerDown(event) {
+  unlockAudio();
   const bounds = canvas.getBoundingClientRect();
   const x = (event.clientX - bounds.left) * WORLD.width / bounds.width;
   const y = (event.clientY - bounds.top) * WORLD.height / bounds.height;
@@ -1553,8 +1686,12 @@ window.addEventListener("blur", releaseControls);
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) releaseControls();
 });
-restartButton.addEventListener("click", resetGame);
+restartButton.addEventListener("click", () => {
+  unlockAudio();
+  resetGame();
+});
 nextLevelButton.addEventListener("click", () => {
+  unlockAudio();
   if (game.phase === "won" && game.levelIndex < LEVELS.length - 1) {
     startLevel(game.levelIndex + 1);
   }
@@ -1565,6 +1702,7 @@ document.querySelectorAll("[data-control]").forEach((button) => {
   const control = button.dataset.control;
   button.addEventListener("pointerdown", (event) => {
     event.preventDefault();
+    unlockAudio();
     button.setPointerCapture(event.pointerId);
     setControl(control, true);
   });
