@@ -27,6 +27,18 @@ const spotlightCanvas = document.createElement("canvas");
 spotlightCanvas.width = WORLD.width;
 spotlightCanvas.height = WORLD.height;
 const spotlightContext = spotlightCanvas.getContext("2d");
+const backgroundCanvas = document.createElement("canvas");
+backgroundCanvas.width = WORLD.width;
+backgroundCanvas.height = WORLD.height;
+const backgroundContext = backgroundCanvas.getContext("2d");
+const gridCanvas = document.createElement("canvas");
+gridCanvas.width = WORLD.width;
+gridCanvas.height = WORLD.height;
+const gridContext = gridCanvas.getContext("2d");
+const terrainCanvas = document.createElement("canvas");
+terrainCanvas.width = WORLD.width;
+terrainCanvas.height = WORLD.height;
+const terrainContext = terrainCanvas.getContext("2d");
 const SUN = { x: 744, y: 128 };
 const SUN_CYCLE_SECONDS = 80;
 const SUN_SWAY_X = 42;
@@ -55,6 +67,8 @@ const platforms = [
   { x: 620, y: 312, width: 145, checkpoint: 2, mirror: { offset: 108, scale: 0.9, phase: 2.8, angleStep: 0, targetStep: 15 } },
   { x: 825, y: 235, width: 135, checkpoint: 3, goal: true },
 ];
+const mirrorPlatforms = platforms.filter((platform) => platform.mirror);
+const goalPlatform = platforms.find((platform) => platform.goal);
 const puzzleSwitches = [
   { x: 100, y: 450, activated: false },
   { x: 420, y: 382, activated: false },
@@ -100,6 +114,10 @@ const LEVELS = [
 ];
 const PROGRESS_STORAGE_KEY = "jade-heliostat-progress-v1";
 const keys = { left: false, right: false, jump: false, run: false, interact: false };
+const PREVENT_DEFAULT_KEYS = new Set([
+  "arrowleft", "arrowright", "arrowup", " ", "a", "d", "w", "shift",
+  "e", "q", "f", "enter", "p", "escape", "r",
+]);
 const player = {
   x: 76, y: 410, width: 26, height: 40, vx: 0, vy: 0, grounded: true, facing: 1,
 };
@@ -144,7 +162,7 @@ function getMirrorCenter(platform) {
 }
 
 function configureMirrorMounts() {
-  const mirrors = platforms.filter((platform) => platform.mirror);
+  const mirrors = mirrorPlatforms;
   let source = SUN;
 
   for (let i = 0; i < mirrors.length; i += 1) {
@@ -169,6 +187,7 @@ let pixelRatio = 1;
 let lastFrame = 0;
 let audioContext = null;
 let focusBeforePause = null;
+let currentLight = null;
 
 function resizeCanvas() {
   const bounds = canvas.getBoundingClientRect();
@@ -543,7 +562,7 @@ function alignedMirrorCount() {
 }
 
 function mirrorCount() {
-  return platforms.filter((platform) => platform.mirror).length;
+  return mirrorPlatforms.length;
 }
 
 function rotateMirror(mirror, direction) {
@@ -552,7 +571,6 @@ function rotateMirror(mirror, direction) {
   playSound("mirror");
   const light = traceLightPath();
   const ray = light.rays.find((item) => item.platform.mirror === mirror);
-  const total = mirrorCount();
   const chargedCollectors = light.collectors.filter((collector) => collector.charged).length;
   setMessage(
     `${ray && ray.hit ? (ray.isReceiver ? "Receiver illuminated" : "Beam reached next tablet") : "Mirror turned"} · ${chargedCollectors}/${light.collectors.length} collectors charged.`,
@@ -606,17 +624,16 @@ function getMirrorOptics(platform, source, target, targetRadius) {
 }
 
 function traceLightPath() {
-  const mirrors = platforms.filter((platform) => platform.mirror);
   const rays = [];
   const sun = getSunPosition();
   let source = sun;
   let active = true;
   let linked = 0;
 
-  for (let i = 0; i < mirrors.length; i += 1) {
-    const platform = mirrors[i];
+  for (let i = 0; i < mirrorPlatforms.length; i += 1) {
+    const platform = mirrorPlatforms[i];
     const origin = getMirrorCenter(platform);
-    const nextPlatform = mirrors[i + 1];
+    const nextPlatform = mirrorPlatforms[i + 1];
     const target = nextPlatform ? getMirrorCenter(nextPlatform) : RECEIVER;
     const targetRadius = nextPlatform ? 22 * nextPlatform.mirror.scale : RECEIVER.radius;
     const sourceEnergy = i === 0 ? 1 : rays[i - 1].energy;
@@ -693,6 +710,11 @@ function updateCollectorCharge(light, dt) {
         collector.scoreAwarded = true;
       }
     }
+  }
+
+  for (let i = 0; i < sunlightCollectors.length; i += 1) {
+    light.collectors[i].charge = sunlightCollectors[i].charge;
+    light.collectors[i].charged = sunlightCollectors[i].charge >= 1;
   }
 
   if (newlyCharged > 0 && game.phase === "playing") {
@@ -776,7 +798,9 @@ function checkCounterweightCollisions() {
     const position = getCounterweightPosition(counterweight);
     const closestX = Math.max(player.x, Math.min(position.x, player.x + player.width));
     const closestY = Math.max(player.y, Math.min(position.y, player.y + player.height));
-    if (Math.hypot(position.x - closestX, position.y - closestY) > counterweight.radius) continue;
+    const distanceX = position.x - closestX;
+    const distanceY = position.y - closestY;
+    if (distanceX * distanceX + distanceY * distanceY > counterweight.radius * counterweight.radius) continue;
 
     counterweight.cracks += 1;
     counterweight.hitUntil = game.elapsed + 1.2;
@@ -885,7 +909,7 @@ function toggleNearbyPuzzleSwitch() {
   const switchCount = level.switchSequence
     ? game.switchSequenceIndex
     : puzzleSwitches.filter((item) => item.activated).length;
-  if (arePuzzleRequirementsMet()) {
+  if (arePuzzleRequirementsMet(currentLight)) {
     setMessage(`Puzzle solved${scoreMessage}. The exit gate is opening.`, 2.2);
   } else if (switchCount === puzzleSwitches.length) {
     setMessage(
@@ -932,11 +956,12 @@ function finishGame() {
 }
 
 function update(dt) {
-  if (game.phase === "paused" || game.phase === "gameover") return;
+  if (game.phase === "paused" || game.phase === "gameover") return currentLight;
   game.elapsed += dt;
   if (game.phase !== "won") game.runTime += dt;
-  if (game.phase !== "won") updateCollectorCharge(traceLightPath(), dt);
-  const gateTarget = arePuzzleRequirementsMet() ? 1 : 0;
+  currentLight = traceLightPath();
+  if (game.phase !== "won") updateCollectorCharge(currentLight, dt);
+  const gateTarget = arePuzzleRequirementsMet(currentLight) ? 1 : 0;
   const previousGateProgress = exitGate.progress;
   exitGate.progress += (gateTarget - exitGate.progress) * Math.min(1, dt * 3);
   if (previousGateProgress < 0.98 && exitGate.progress >= 0.98) playSound("gate");
@@ -948,9 +973,9 @@ function update(dt) {
 
   if (game.phase === "rewinding") {
     updateRewind(dt);
-    return;
+    return currentLight;
   }
-  if (game.phase === "won") return;
+  if (game.phase === "won") return currentLight;
 
   if (keys.jump) {
     jump();
@@ -979,12 +1004,18 @@ function update(dt) {
   }
 
   if (player.vy >= 0) {
-    const platform = platforms.find((item) =>
-      previousBottom <= item.y
-      && player.y + player.height >= item.y
-      && player.x + player.width > item.x
-      && player.x < item.x + item.width,
-    );
+    let platform = null;
+    for (const candidate of platforms) {
+      if (
+        previousBottom <= candidate.y
+        && player.y + player.height >= candidate.y
+        && player.x + player.width > candidate.x
+        && player.x < candidate.x + candidate.width
+      ) {
+        platform = candidate;
+        break;
+      }
+    }
 
     if (platform) {
       const reachedNewCheckpoint = platform.checkpoint > checkpoint.index;
@@ -1017,14 +1048,13 @@ function update(dt) {
   }
 
   checkCounterweightCollisions();
-  if (game.phase === "rewinding" || game.phase === "gameover") return;
+  if (game.phase === "rewinding" || game.phase === "gameover") return currentLight;
 
   if (player.y > WORLD.height + 80) {
     loseLife("You fell from the terrace");
-    if (game.phase === "rewinding" || game.phase === "gameover") return;
+    if (game.phase === "rewinding" || game.phase === "gameover") return currentLight;
   }
 
-  const goalPlatform = platforms.find((platform) => platform.goal);
   if (
     game.phase === "playing"
     && exitGate.progress >= 0.98
@@ -1041,16 +1071,46 @@ function update(dt) {
       setMessage(`Checkpoint ${String(checkpoint.index).padStart(2, "0")} · Keep going.`);
     }
   }
+  return currentLight;
 }
 
-function drawBackground(sun) {
-  const sky = context.createLinearGradient(0, 0, 0, WORLD.height);
+function cacheStaticBackground() {
+  const sky = backgroundContext.createLinearGradient(0, 0, 0, WORLD.height);
   sky.addColorStop(0, "#14251d");
   sky.addColorStop(0.65, "#253b2d");
   sky.addColorStop(1, "#304631");
-  context.fillStyle = sky;
-  context.fillRect(0, 0, WORLD.width, WORLD.height);
+  backgroundContext.fillStyle = sky;
+  backgroundContext.fillRect(0, 0, WORLD.width, WORLD.height);
 
+  gridContext.strokeStyle = "rgba(221, 231, 207, 0.055)";
+  gridContext.lineWidth = 1;
+  gridContext.beginPath();
+  for (let x = 20; x < WORLD.width; x += 40) {
+    gridContext.moveTo(x, 0);
+    gridContext.lineTo(x, WORLD.height);
+  }
+  for (let y = 20; y < WORLD.height; y += 40) {
+    gridContext.moveTo(0, y);
+    gridContext.lineTo(WORLD.width, y);
+  }
+  gridContext.stroke();
+
+  terrainContext.fillStyle = "rgba(10, 23, 16, 0.34)";
+  terrainContext.beginPath();
+  terrainContext.moveTo(0, 386);
+  terrainContext.lineTo(135, 287);
+  terrainContext.lineTo(265, 387);
+  terrainContext.lineTo(410, 292);
+  terrainContext.lineTo(584, 388);
+  terrainContext.lineTo(744, 282);
+  terrainContext.lineTo(960, 400);
+  terrainContext.lineTo(960, 540);
+  terrainContext.lineTo(0, 540);
+  terrainContext.fill();
+}
+
+function drawBackground(sun) {
+  context.drawImage(backgroundCanvas, 0, 0);
   const glow = context.createRadialGradient(sun.x, sun.y, 12, sun.x, sun.y, 340);
   glow.addColorStop(0, "rgba(227, 192, 119, 0.20)");
   glow.addColorStop(1, "rgba(227, 192, 119, 0)");
@@ -1058,19 +1118,7 @@ function drawBackground(sun) {
   context.fillRect(0, 0, WORLD.width, 400);
 
   drawDriftingClouds();
-
-  context.strokeStyle = "rgba(221, 231, 207, 0.055)";
-  context.lineWidth = 1;
-  context.beginPath();
-  for (let x = 20; x < WORLD.width; x += 40) {
-    context.moveTo(x, 0);
-    context.lineTo(x, WORLD.height);
-  }
-  for (let y = 20; y < WORLD.height; y += 40) {
-    context.moveTo(0, y);
-    context.lineTo(WORLD.width, y);
-  }
-  context.stroke();
+  context.drawImage(gridCanvas, 0, 0);
 
   context.fillStyle = "#e9c77e";
   context.beginPath();
@@ -1087,18 +1135,7 @@ function drawBackground(sun) {
     context.stroke();
   }
 
-  context.fillStyle = "rgba(10, 23, 16, 0.34)";
-  context.beginPath();
-  context.moveTo(0, 386);
-  context.lineTo(135, 287);
-  context.lineTo(265, 387);
-  context.lineTo(410, 292);
-  context.lineTo(584, 388);
-  context.lineTo(744, 282);
-  context.lineTo(960, 400);
-  context.lineTo(960, 540);
-  context.lineTo(0, 540);
-  context.fill();
+  context.drawImage(terrainCanvas, 0, 0);
   drawFloatingPollen();
 }
 
@@ -1367,7 +1404,6 @@ function drawPuzzleMechanisms() {
     context.restore();
   }
 
-  const goalPlatform = platforms.find((platform) => platform.goal);
   const gateY = goalPlatform.y - 61 - exitGate.progress * 64;
   context.save();
   context.fillStyle = "#475343";
@@ -1802,9 +1838,8 @@ function drawOverlay(light, spotlightPower) {
 
 }
 
-function render() {
+function render(light = currentLight || traceLightPath()) {
   context.clearRect(0, 0, WORLD.width, WORLD.height);
-  const light = traceLightPath();
   drawBackground(light.sun);
   drawPlatforms(light);
   drawPuzzleMechanisms();
@@ -1817,8 +1852,8 @@ function render() {
 function frame(timestamp) {
   const dt = Math.min((timestamp - lastFrame) / 1000, 0.05);
   lastFrame = timestamp;
-  update(dt);
-  render();
+  const light = update(dt) || currentLight || traceLightPath();
+  render(light);
   window.requestAnimationFrame(frame);
 }
 
@@ -1834,8 +1869,7 @@ function setControl(control, pressed) {
 function handleKeyDown(event) {
   unlockAudio();
   const key = event.key.toLowerCase();
-  const controls = ["arrowleft", "arrowright", "arrowup", " ", "a", "d", "w", "shift", "e", "q", "f", "enter", "p", "escape", "r"];
-  if (controls.includes(key)) event.preventDefault();
+  if (PREVENT_DEFAULT_KEYS.has(key)) event.preventDefault();
 
   if ((key === "p" || key === "escape") && !event.repeat) {
     togglePause();
@@ -1951,6 +1985,7 @@ document.querySelectorAll("[data-control]").forEach((button) => {
   button.addEventListener("lostpointercapture", () => setControl(control, false));
 });
 
+cacheStaticBackground();
 startLevel(0);
 resizeCanvas();
 window.requestAnimationFrame(frame);
