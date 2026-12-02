@@ -18,10 +18,11 @@ const SUN_SWAY_Y = 18;
 const RECEIVER = { x: 892, y: 220, radius: 20 };
 const MIRROR_STEP = Math.PI / 8;
 const BEAM_RADIUS = 16;
+const COLLECTOR_CHARGE_SECONDS = 4;
 const sunlightCollectors = [
-  { offset: -16, tilt: -0.22, minimumLight: 0.3, phase: 0.4 },
-  { offset: 0, tilt: 0, minimumLight: 0.3, phase: 1.8 },
-  { offset: 16, tilt: 0.22, minimumLight: 0.3, phase: 3.1 },
+  { offset: -16, tilt: -0.22, minimumLight: 0.3, phase: 0.4, charge: 0 },
+  { offset: 0, tilt: 0, minimumLight: 0.3, phase: 1.8, charge: 0 },
+  { offset: 16, tilt: 0.22, minimumLight: 0.3, phase: 3.1, charge: 0 },
 ];
 const platforms = [
   { x: 0, y: 450, width: 295, checkpoint: 0, mirror: { offset: 228, scale: 0.84, phase: 0.3, angleStep: 0, targetStep: 15 } },
@@ -190,6 +191,7 @@ function startLevel(levelIndex) {
     counterweight.brokenAt = 0;
     counterweight.speed = baseCounterweightSpeeds[i] * level.counterweightSpeed;
   }
+  for (const collector of sunlightCollectors) collector.charge = 0;
   puzzleSwitches.splice(
     0,
     puzzleSwitches.length,
@@ -245,7 +247,7 @@ function rotateMirror(mirror, direction) {
   const light = traceLightPath();
   const ray = light.rays.find((item) => item.platform.mirror === mirror);
   const total = mirrorCount();
-  const chargedCollectors = light.collectors.filter((collector) => collector.sufficient).length;
+  const chargedCollectors = light.collectors.filter((collector) => collector.charged).length;
   setMessage(
     `${ray && ray.hit ? (ray.isReceiver ? "Receiver illuminated" : "Beam reached next tablet") : "Mirror turned"} · ${chargedCollectors}/${light.collectors.length} collectors charged.`,
     1.8,
@@ -361,10 +363,30 @@ function traceLightPath() {
     return {
       intensity,
       sufficient: intensity >= collector.minimumLight,
+      charge: collector.charge,
+      charged: collector.charge >= 1,
     };
   });
 
   return { sun, rays, linked, receiverLit: Boolean(finalRay && finalRay.hit), collectors };
+}
+
+function updateCollectorCharge(light, dt) {
+  let newlyCharged = 0;
+  for (let i = 0; i < sunlightCollectors.length; i += 1) {
+    const collector = sunlightCollectors[i];
+    const reading = light.collectors[i];
+    if (!reading.sufficient || collector.charge >= 1) continue;
+
+    const rate = Math.min(reading.intensity / collector.minimumLight, 1.5);
+    collector.charge = Math.min(1, collector.charge + (dt * rate) / COLLECTOR_CHARGE_SECONDS);
+    if (collector.charge >= 1) newlyCharged += 1;
+  }
+
+  if (newlyCharged > 0 && game.phase === "playing") {
+    const chargedCount = sunlightCollectors.filter((collector) => collector.charge >= 1).length;
+    setMessage(`Sunlight collector charged · ${chargedCount}/${sunlightCollectors.length} complete.`, 1.8);
+  }
 }
 
 function startRewind() {
@@ -456,7 +478,7 @@ function arePuzzleRequirementsMet(light) {
   const readings = light || traceLightPath();
   if (level.lightRequirement === "receiver") return readings.receiverLit;
   if (level.lightRequirement === "collectors") {
-    return readings.collectors.every((collector) => collector.sufficient);
+    return readings.collectors.every((collector) => collector.charged);
   }
   return true;
 }
@@ -526,6 +548,7 @@ function finishGame() {
 
 function update(dt) {
   game.elapsed += dt;
+  if (game.phase !== "won") updateCollectorCharge(traceLightPath(), dt);
   const gateTarget = arePuzzleRequirementsMet() ? 1 : 0;
   exitGate.progress += (gateTarget - exitGate.progress) * Math.min(1, dt * 3);
 
@@ -798,8 +821,8 @@ function drawHeliostat(platform, ray) {
 }
 
 function drawSunlightCollector(collector, reading) {
-  const charged = reading.sufficient;
-  const brightness = Math.min(reading.intensity / collector.minimumLight, 1);
+  const charged = reading.charged;
+  const charge = reading.charge;
   const pulse = (Math.sin(game.elapsed * 2.2 + collector.phase) + 1) / 2;
   const x = RECEIVER.x + collector.offset;
   const y = platforms[platforms.length - 1].y;
@@ -826,21 +849,28 @@ function drawSunlightCollector(collector, reading) {
   context.quadraticCurveTo(7, -7, 8, -15);
   context.quadraticCurveTo(0, -11, -8, -15);
   context.closePath();
-  context.fillStyle = charged ? "#618c68" : "#345847";
+  context.fillStyle = `rgb(${Math.round(52 + charge * 45)}, ${Math.round(88 + charge * 52)}, ${Math.round(71 + charge * 33)})`;
   context.fill();
-  context.strokeStyle = charged ? "#e4c879" : "#7f8e68";
+  context.strokeStyle = charged ? "#e4c879" : reading.sufficient ? "#c8bf83" : "#7f8e68";
   context.lineWidth = 1;
   context.stroke();
 
+  context.fillStyle = "rgba(10, 18, 14, 0.8)";
+  context.fillRect(-9, -23, 18, 3);
+  context.fillStyle = charged ? "#f5d992" : "#9bc58e";
+  context.fillRect(-8, -22, 16 * charge, 1);
+
   context.beginPath();
   context.ellipse(0, -14, 7.5, 2, 0, 0, Math.PI * 2);
-  context.strokeStyle = charged ? "rgba(246, 220, 145, 0.95)" : "rgba(179, 194, 151, 0.55)";
+  context.strokeStyle = charged || reading.sufficient
+    ? "rgba(246, 220, 145, 0.95)"
+    : "rgba(179, 194, 151, 0.55)";
   context.stroke();
-  context.fillStyle = charged ? "#f5d992" : "#8fa98a";
-  context.shadowColor = charged ? "#f5d992" : "transparent";
-  context.shadowBlur = charged ? 4 + pulse * 7 * brightness : 0;
+  context.fillStyle = charged || reading.sufficient ? "#f5d992" : "#8fa98a";
+  context.shadowColor = charge > 0 || reading.sufficient ? "#f5d992" : "transparent";
+  context.shadowBlur = charged ? 4 + pulse * 7 : reading.sufficient ? 4 : 0;
   context.beginPath();
-  context.arc(0, -14, charged ? 2 + pulse * 0.5 * brightness : 1.7, 0, Math.PI * 2);
+  context.arc(0, -14, charged ? 2 + pulse * 0.5 : 1.7, 0, Math.PI * 2);
   context.fill();
   context.restore();
 }
@@ -1062,9 +1092,8 @@ function drawPlatforms(light) {
 }
 
 function getSpotlightPower(light) {
-  const collectedEnergy = light.collectors.reduce((total, collector) =>
-    total + (collector.sufficient ? collector.intensity : 0), 0);
-  return Math.min(1, collectedEnergy / (sunlightCollectors.length * 0.6));
+  const storedCharge = light.collectors.reduce((total, collector) => total + collector.charge, 0);
+  return storedCharge / sunlightCollectors.length;
 }
 
 function traceSpotlightCone(targetContext, angle, radius) {
@@ -1266,7 +1295,7 @@ function drawPlayer() {
 
 function drawOverlay(light, spotlightPower) {
   const level = getCurrentLevel();
-  const chargedCollectors = light.collectors.filter((collector) => collector.sufficient).length;
+  const chargedCollectors = light.collectors.filter((collector) => collector.charged).length;
   const activatedSwitches = level.switchSequence
     ? game.switchSequenceIndex
     : puzzleSwitches.filter((puzzleSwitch) => puzzleSwitch.activated).length;
@@ -1276,7 +1305,7 @@ function drawOverlay(light, spotlightPower) {
   context.fillStyle = "rgba(224, 232, 214, 0.72)";
   context.font = "10px monospace";
   context.fillText(`LIGHT PATH  ${light.linked}/${mirrorCount()}`, 22, 30);
-  context.fillText(`COLLECTORS  ${chargedCollectors}/${light.collectors.length}`, 22, 45);
+  context.fillText(`COLLECTORS  ${chargedCollectors}/${light.collectors.length} CHARGED`, 22, 45);
   context.fillText(`SPOTLIGHT  ${spotlightPower > 0 ? "ACTIVE" : "OFF"}`, 22, 60);
   context.fillText(`SWITCHES  ${activatedSwitches}/${puzzleSwitches.length}`, 22, 75);
   context.fillText(`EXIT GATE  ${gateStatus}`, 22, 90);
