@@ -681,7 +681,7 @@ function drawSpotlight(light) {
   const layer = spotlightContext;
   layer.clearRect(0, 0, WORLD.width, WORLD.height);
   layer.globalCompositeOperation = "source-over";
-  layer.fillStyle = `rgba(5, 11, 8, ${0.24 * power})`;
+  layer.fillStyle = `rgba(2, 5, 3, ${0.94 * power})`;
   layer.fillRect(0, 0, WORLD.width, WORLD.height);
 
   layer.save();
@@ -690,8 +690,9 @@ function drawSpotlight(light) {
   layer.clip();
   const reveal = layer.createRadialGradient(RECEIVER.x, RECEIVER.y, 0, RECEIVER.x, RECEIVER.y, radius);
   reveal.addColorStop(0, `rgba(255, 255, 255, ${0.98 * power})`);
-  reveal.addColorStop(0.35, `rgba(255, 255, 255, ${0.72 * power})`);
-  reveal.addColorStop(1, `rgba(255, 255, 255, ${0.12 * power})`);
+  reveal.addColorStop(0.35, `rgba(255, 255, 255, ${0.96 * power})`);
+  reveal.addColorStop(0.72, `rgba(255, 255, 255, ${0.78 * power})`);
+  reveal.addColorStop(1, `rgba(255, 255, 255, ${0.3 * power})`);
   layer.fillStyle = reveal;
   layer.fillRect(0, 0, WORLD.width, WORLD.height);
   layer.restore();
