@@ -7,6 +7,11 @@ const WORLD = { width: 960, height: 540 };
 const SUN = { x: 744, y: 128 };
 const RECEIVER = { x: 892, y: 220, radius: 20 };
 const MIRROR_STEP = Math.PI / 8;
+const sunlightCollectors = [
+  { offset: -16, tilt: -0.22, chargeAt: 1, phase: 0.4 },
+  { offset: 0, tilt: 0, chargeAt: 2, phase: 1.8 },
+  { offset: 16, tilt: 0.22, chargeAt: 3, phase: 3.1 },
+];
 const platforms = [
   { x: 0, y: 450, width: 295, checkpoint: 0, mirror: { offset: 228, scale: 0.84, phase: 0.3, angleStep: 0, targetStep: 15 } },
   { x: 375, y: 382, width: 170, checkpoint: 1, mirror: { offset: 132, scale: 0.78, phase: 1.7, angleStep: 0, targetStep: 15 } },
@@ -508,6 +513,59 @@ function drawHeliostat(platform, ray) {
   context.restore();
 }
 
+function drawSunlightCollector(collector, lightCount) {
+  const charged = lightCount >= collector.chargeAt;
+  const pulse = (Math.sin(game.elapsed * 2.2 + collector.phase) + 1) / 2;
+  const x = RECEIVER.x + collector.offset;
+  const y = platforms[platforms.length - 1].y;
+
+  context.save();
+  context.translate(x, y);
+  context.rotate(collector.tilt);
+
+  context.fillStyle = "rgba(8, 18, 12, 0.35)";
+  context.beginPath();
+  context.ellipse(0, 1, 10, 2.5, 0, 0, Math.PI * 2);
+  context.fill();
+
+  context.fillStyle = "#786442";
+  context.fillRect(-1.5, -8, 3, 7);
+  context.fillStyle = "#c5a867";
+  context.fillRect(-6, -2, 12, 2);
+  context.fillStyle = "#526448";
+  context.fillRect(-4, 0, 8, 1.5);
+
+  context.beginPath();
+  context.moveTo(-8, -15);
+  context.quadraticCurveTo(-7, -7, 0, -6);
+  context.quadraticCurveTo(7, -7, 8, -15);
+  context.quadraticCurveTo(0, -11, -8, -15);
+  context.closePath();
+  context.fillStyle = charged ? "#618c68" : "#345847";
+  context.fill();
+  context.strokeStyle = charged ? "#e4c879" : "#7f8e68";
+  context.lineWidth = 1;
+  context.stroke();
+
+  context.beginPath();
+  context.ellipse(0, -14, 7.5, 2, 0, 0, Math.PI * 2);
+  context.strokeStyle = charged ? "rgba(246, 220, 145, 0.95)" : "rgba(179, 194, 151, 0.55)";
+  context.stroke();
+  context.fillStyle = charged ? "#f5d992" : "#8fa98a";
+  context.shadowColor = charged ? "#f5d992" : "transparent";
+  context.shadowBlur = charged ? 7 + pulse * 8 : 0;
+  context.beginPath();
+  context.arc(0, -14, charged ? 2.3 + pulse * 0.6 : 1.7, 0, Math.PI * 2);
+  context.fill();
+  context.restore();
+}
+
+function drawSunlightCollectors(light) {
+  for (const collector of sunlightCollectors) {
+    drawSunlightCollector(collector, light.linked);
+  }
+}
+
 function drawPlatforms() {
   const light = traceLightPath();
   let mirrorIndex = 0;
@@ -534,6 +592,7 @@ function drawPlatforms() {
     }
   }
 
+  drawSunlightCollectors(light);
   context.save();
   context.strokeStyle = light.receiverLit ? "rgba(246, 220, 145, 0.9)" : "rgba(195, 177, 115, 0.45)";
   context.lineWidth = 1.5;
