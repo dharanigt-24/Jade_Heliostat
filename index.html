@@ -61,6 +61,18 @@
               <p class="pause-hint">Press P or Escape to resume · R to restart</p>
             </div>
           </div>
+          <div class="end-overlay" id="end-overlay" aria-label="Run result" aria-live="polite" hidden>
+            <div class="end-dialog">
+              <p class="eyebrow" id="end-kicker"></p>
+              <h2 id="end-title"></h2>
+              <p id="end-message"></p>
+              <p class="end-summary" id="end-summary"></p>
+              <div class="end-actions">
+                <button class="restart-button resume-button" id="end-continue" type="button" hidden>Next level</button>
+                <button class="restart-button" id="end-restart" type="button">Restart run</button>
+              </div>
+            </div>
+          </div>
           <div class="canvas-caption" aria-hidden="true">
             <span>JADE VALLEY</span>
             <span>FIELD NOTES&nbsp; / &nbsp;01</span>
@@ -79,7 +91,10 @@
             <span class="control-divider">/</span>
             <span class="key">F</span> use a nearby switch
           </p>
-          <p class="status" id="status" aria-live="polite">Level 1: Set both jade switches to open the gate.</p>
+          <div class="game-status">
+            <p class="status" id="status" aria-live="polite">Level 1: Set both jade switches to open the gate.</p>
+            <p class="status lives-status" id="lives-status" aria-live="polite">LIVES 3/3</p>
+          </div>
         </div>
         <div class="touch-controls" aria-label="Touch controls">
           <button class="touch-button" type="button" data-control="left" aria-label="Move left">←</button>

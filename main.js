@@ -3,8 +3,16 @@ const context = canvas.getContext("2d");
 const statusElement = document.querySelector("#status");
 const restartButton = document.querySelector("#restart");
 const nextLevelButton = document.querySelector("#next-level");
+const endContinueButton = document.querySelector("#end-continue");
+const endRestartButton = document.querySelector("#end-restart");
+const endOverlayElement = document.querySelector("#end-overlay");
+const endKickerElement = document.querySelector("#end-kicker");
+const endTitleElement = document.querySelector("#end-title");
+const endMessageElement = document.querySelector("#end-message");
+const endSummaryElement = document.querySelector("#end-summary");
 const levelNoteElement = document.querySelector("#level-note");
 const levelTitleElement = document.querySelector("#level-title");
+const livesStatusElement = document.querySelector("#lives-status");
 const levelSelectorElement = document.querySelector("#level-select");
 const progressNoticeElement = document.querySelector("#progress-notice");
 const pauseButton = document.querySelector("#pause");
@@ -30,6 +38,7 @@ const COLLECTOR_CHARGE_SECONDS = 4;
 const SWITCH_SCORE = 100;
 const COLLECTOR_SCORE = 150;
 const LEVEL_SCORE = 500;
+const MAX_LIVES = 3;
 const CLOUDS = [
   { x: 90, y: 76, width: 82, speed: 4, phase: 0 },
   { x: 410, y: 116, width: 66, speed: 2.8, phase: 1.7 },
@@ -101,6 +110,8 @@ const game = {
   switchSequenceIndex: 0,
   score: 0,
   runTime: 0,
+  lives: MAX_LIVES,
+  endReason: "",
   completedLevels: 0,
   levelCompleted: false,
   elapsed: 0,
@@ -328,6 +339,9 @@ function playSound(effect) {
     playTone(523, 523, 0.2, "sine", 0.026);
     playTone(659, 659, 0.22, "sine", 0.026, 0.12);
     playTone(784, 784, 0.34, "sine", 0.03, 0.24);
+  } else if (effect === "game-over") {
+    playTone(300, 120, 0.48, "triangle", 0.035);
+    playTone(150, 72, 0.62, "sine", 0.024, 0.18);
   }
 }
 
@@ -339,15 +353,18 @@ function startLevel(levelIndex, resetRun = levelIndex === 0) {
     setMessage("Complete the previous level to unlock this puzzle.", 2.2);
     return;
   }
+  const leftEndScreen = game.phase === "won" || game.phase === "gameover";
   const level = LEVELS[levelIndex];
   if (resetRun) {
     game.score = 0;
     game.runTime = 0;
+    game.lives = MAX_LIVES;
     game.completedLevels = 0;
   }
   game.levelIndex = levelIndex;
   game.switchSequenceIndex = 0;
   game.levelCompleted = false;
+  game.endReason = "";
   game.phase = "playing";
   game.pausedPhase = null;
   game.elapsed = 0;
@@ -399,26 +416,69 @@ function startLevel(levelIndex, resetRun = levelIndex === 0) {
   levelNoteElement.textContent = level.description;
   nextLevelButton.hidden = true;
   syncPauseControls();
+  syncEndScreen();
+  syncLivesStatus();
   renderLevelSelector();
+  if (leftEndScreen) levelSelectorElement.querySelectorAll("button")[levelIndex].focus();
   setMessage(level.startMessage);
   releaseControls();
 }
 
 function resetGame() {
   const wasPaused = game.phase === "paused";
+  const wasEnded = game.phase === "won" || game.phase === "gameover";
   focusBeforePause = null;
   startLevel(0);
-  if (wasPaused) restartButton.focus();
+  if (wasPaused || wasEnded) restartButton.focus();
 }
 
 function syncPauseControls() {
   const paused = game.phase === "paused";
-  pauseButton.hidden = game.phase === "won";
+  pauseButton.hidden = game.phase === "won" || game.phase === "gameover";
   pauseButton.setAttribute("aria-label", paused ? "Resume game" : "Pause game");
   pauseButton.setAttribute("aria-pressed", String(paused));
   pauseIconElement.textContent = paused ? "▶" : "Ⅱ";
   pauseLabelElement.textContent = paused ? "Resume" : "Pause";
   pauseOverlayElement.hidden = !paused;
+}
+
+function syncLivesStatus() {
+  livesStatusElement.textContent = `LIVES ${game.lives}/${MAX_LIVES}`;
+}
+
+function syncEndScreen() {
+  const victory = game.phase === "won";
+  const gameOver = game.phase === "gameover";
+  const visible = victory || gameOver;
+  endOverlayElement.hidden = !visible;
+  if (!visible) return;
+
+  const finalVictory = victory && game.levelIndex === LEVELS.length - 1;
+  const canContinue = victory && game.levelIndex < getUnlockedLevel();
+  endOverlayElement.setAttribute(
+    "aria-label",
+    gameOver ? "Game over" : finalVictory ? "Victory" : "Level complete",
+  );
+  endKickerElement.textContent = gameOver
+    ? "RUN OVER"
+    : finalVictory
+      ? "ALL PUZZLE COURTS RESTORED"
+      : `LEVEL ${game.levelIndex + 1} COMPLETE`;
+  endTitleElement.textContent = gameOver
+    ? "Game over"
+    : finalVictory
+      ? "Victory"
+      : `${getCurrentLevel().title} complete`;
+  endMessageElement.textContent = gameOver
+    ? `${game.endReason}. All ${MAX_LIVES} lives have been spent.`
+    : finalVictory
+      ? "You restored every court. The garden is yours to revisit."
+      : "Puzzle solved. Your progress is saved; the next court is ready.";
+  endSummaryElement.textContent =
+    `SCORE ${String(game.score).padStart(6, "0")} · TIME ${formatTime(game.runTime)} · LIVES ${game.lives}/${MAX_LIVES}`;
+  endContinueButton.hidden = !canContinue;
+  if (canContinue) endContinueButton.textContent = `Continue to ${LEVELS[game.levelIndex + 1].title}`;
+  (canContinue ? endContinueButton : endRestartButton).focus();
 }
 
 function pauseGame() {
@@ -645,12 +705,35 @@ function updateCollectorCharge(light, dt) {
   }
 }
 
-function startRewind() {
+function startRewind(message = "Rewinding your last jump…") {
   game.phase = "rewinding";
   game.rewindElapsed = 0;
   game.rewindPath = [...game.jumpTrail, { x: player.x, y: player.y }].reverse();
   playSound("rewind");
-  setMessage("Rewinding your last jump…");
+  setMessage(message);
+}
+
+function loseLife(reason) {
+  if (game.phase !== "playing") return;
+  game.lives = Math.max(0, game.lives - 1);
+  game.endReason = reason;
+  syncLivesStatus();
+
+  if (game.lives === 0) {
+    game.phase = "gameover";
+    game.pausedPhase = null;
+    player.vx = 0;
+    player.vy = 0;
+    nextLevelButton.hidden = true;
+    syncPauseControls();
+    releaseControls();
+    playSound("game-over");
+    setMessage(`Game over: ${reason}. Restart the run to try again.`);
+    syncEndScreen();
+    return;
+  }
+
+  startRewind(`${reason} · ${game.lives} lives remain. Rewinding…`);
 }
 
 function updateRewind(dt) {
@@ -703,13 +786,7 @@ function checkCounterweightCollisions() {
       counterweight.brokenAt = game.elapsed;
     }
 
-    startRewind();
-    setMessage(
-      counterweight.broken
-        ? "The counterweight shatters. Rewinding your jump…"
-        : "A stone counterweight cracks. Rewinding your jump…",
-      1.8,
-    );
+    loseLife(counterweight.broken ? "A counterweight shattered" : "A stone counterweight struck");
     return;
   }
 }
@@ -851,10 +928,11 @@ function finishGame() {
       : `${getCurrentLevel().title} complete · +${LEVEL_SCORE}. Continue to the next level.`,
     0,
   );
+  syncEndScreen();
 }
 
 function update(dt) {
-  if (game.phase === "paused") return;
+  if (game.phase === "paused" || game.phase === "gameover") return;
   game.elapsed += dt;
   if (game.phase !== "won") game.runTime += dt;
   if (game.phase !== "won") updateCollectorCharge(traceLightPath(), dt);
@@ -939,10 +1017,11 @@ function update(dt) {
   }
 
   checkCounterweightCollisions();
-  if (game.phase === "rewinding") return;
+  if (game.phase === "rewinding" || game.phase === "gameover") return;
 
   if (player.y > WORLD.height + 80) {
-    startRewind();
+    loseLife("You fell from the terrace");
+    if (game.phase === "rewinding" || game.phase === "gameover") return;
   }
 
   const goalPlatform = platforms.find((platform) => platform.goal);
@@ -1721,41 +1800,6 @@ function drawOverlay(light, spotlightPower) {
     context.fillText("↶  REWINDING", WORLD.width / 2, 48);
   }
 
-  if (game.phase === "won") {
-    context.fillStyle = "rgba(10, 22, 15, 0.64)";
-    context.fillRect(0, 0, WORLD.width, WORLD.height);
-    context.textAlign = "center";
-    context.fillStyle = "#e7d49e";
-    context.font = "500 13px monospace";
-    context.fillText(
-      game.levelIndex === LEVELS.length - 1 ? "ALL PUZZLE COURTS RESTORED" : "COURT COMPLETE",
-      WORLD.width / 2,
-      230,
-    );
-    context.fillStyle = "#f0eee3";
-    context.font = "500 36px sans-serif";
-    context.fillText(
-      game.levelIndex === LEVELS.length - 1 ? "A good place to pause." : level.title,
-      WORLD.width / 2,
-      278,
-    );
-    context.fillStyle = "rgba(240, 238, 227, 0.72)";
-    context.font = "13px sans-serif";
-    context.fillText(
-      game.levelIndex === LEVELS.length - 1
-        ? "Restart to revisit the first court."
-        : "Press Enter or choose Next level.",
-      WORLD.width / 2,
-      308,
-    );
-    context.fillStyle = "rgba(240, 238, 227, 0.78)";
-    context.font = "12px monospace";
-    context.fillText(
-      `SCORE ${String(game.score).padStart(6, "0")}  ·  TIME ${formatTime(game.runTime)}`,
-      WORLD.width / 2,
-      340,
-    );
-  }
 }
 
 function render() {
@@ -1779,7 +1823,7 @@ function frame(timestamp) {
 }
 
 function setControl(control, pressed) {
-  if (game.phase === "paused" && pressed) return;
+  if ((game.phase === "paused" || game.phase === "won" || game.phase === "gameover") && pressed) return;
   if (control === "jump" || control === "interact") {
     if (pressed) keys[control] = true;
     return;
@@ -1803,10 +1847,19 @@ function handleKeyDown(event) {
   }
   if (game.phase === "paused") return;
 
-  if (key === "enter" && game.phase === "won" && game.levelIndex < getUnlockedLevel()) {
-    startLevel(game.levelIndex + 1);
+  if (key === "enter" && game.phase === "won") {
+    if (game.levelIndex < getUnlockedLevel()) {
+      startLevel(game.levelIndex + 1);
+    } else {
+      resetGame();
+    }
     return;
   }
+  if (key === "enter" && game.phase === "gameover") {
+    resetGame();
+    return;
+  }
+  if (game.phase === "won" || game.phase === "gameover") return;
   if (key === "arrowleft" || key === "a") setControl("left", true);
   if (key === "arrowright" || key === "d") setControl("right", true);
   if (key === "shift") setControl("run", true);
@@ -1871,6 +1924,12 @@ restartButton.addEventListener("click", () => {
 pauseButton.addEventListener("click", togglePause);
 resumeButton.addEventListener("click", resumeGame);
 restartPausedButton.addEventListener("click", resetGame);
+endContinueButton.addEventListener("click", () => {
+  if (game.phase === "won" && game.levelIndex < getUnlockedLevel()) {
+    startLevel(game.levelIndex + 1);
+  }
+});
+endRestartButton.addEventListener("click", resetGame);
 nextLevelButton.addEventListener("click", () => {
   unlockAudio();
   if (game.phase === "won" && game.levelIndex < getUnlockedLevel()) {
