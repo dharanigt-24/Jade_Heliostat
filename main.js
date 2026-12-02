@@ -6,9 +6,9 @@ const restartButton = document.querySelector("#restart");
 const WORLD = { width: 960, height: 540 };
 const platforms = [
   { x: 0, y: 450, width: 295, checkpoint: 0 },
-  { x: 375, y: 382, width: 170, checkpoint: 1 },
-  { x: 620, y: 312, width: 145, checkpoint: 2 },
-  { x: 825, y: 235, width: 135, checkpoint: 3, goal: true },
+  { x: 375, y: 382, width: 170, checkpoint: 1, mirror: { offset: 132, scale: 0.78, phase: 0.3 } },
+  { x: 620, y: 312, width: 145, checkpoint: 2, mirror: { offset: 108, scale: 0.9, phase: 1.7 } },
+  { x: 825, y: 235, width: 135, checkpoint: 3, goal: true, mirror: { offset: 103, scale: 1.08, phase: 2.8 } },
 ];
 const keys = { left: false, right: false, jump: false, run: false };
 const player = {
@@ -242,6 +242,83 @@ function drawBackground() {
   context.fill();
 }
 
+function drawHeliostat(x, y, scale, phase) {
+  const glintX = Math.sin(game.elapsed * 1.3 + phase) * 5;
+  context.save();
+  context.translate(x, y);
+  context.scale(scale, scale);
+
+  context.fillStyle = "rgba(8, 18, 12, 0.3)";
+  context.beginPath();
+  context.ellipse(0, 1, 15, 3.5, 0, 0, Math.PI * 2);
+  context.fill();
+
+  context.fillStyle = "#786442";
+  context.fillRect(-3, -9, 6, 8);
+  context.fillStyle = "#c5a867";
+  context.fillRect(-8, -4, 16, 3);
+  context.fillStyle = "#526448";
+  context.fillRect(-6, -1, 12, 2);
+
+  context.translate(0, -30);
+  context.rotate(-0.22);
+  context.beginPath();
+  context.moveTo(-12, 13);
+  context.lineTo(-10, -13);
+  context.lineTo(0, -21);
+  context.lineTo(10, -13);
+  context.lineTo(12, 13);
+  context.lineTo(0, 19);
+  context.closePath();
+  context.fillStyle = "#bd9b5b";
+  context.fill();
+  context.strokeStyle = "#e3cc8e";
+  context.lineWidth = 1.5;
+  context.stroke();
+
+  context.beginPath();
+  context.moveTo(-8.5, 10);
+  context.lineTo(-7.3, -11.5);
+  context.lineTo(0, -17);
+  context.lineTo(7.3, -11.5);
+  context.lineTo(8.5, 10);
+  context.lineTo(0, 15);
+  context.closePath();
+  const jade = context.createLinearGradient(-8, 0, 8, 0);
+  jade.addColorStop(0, "#174239");
+  jade.addColorStop(0.52, "#5f9a7c");
+  jade.addColorStop(1, "#234d40");
+  context.fillStyle = jade;
+  context.fill();
+
+  context.save();
+  context.clip();
+  const reflection = context.createLinearGradient(glintX - 7, -16, glintX + 5, 14);
+  reflection.addColorStop(0, "rgba(236, 235, 190, 0)");
+  reflection.addColorStop(0.48, "rgba(236, 235, 190, 0.72)");
+  reflection.addColorStop(1, "rgba(236, 235, 190, 0)");
+  context.fillStyle = reflection;
+  context.fillRect(glintX - 9, -18, 10, 36);
+  context.restore();
+
+  context.strokeStyle = "rgba(218, 198, 139, 0.75)";
+  context.lineWidth = 0.8;
+  context.beginPath();
+  context.moveTo(-5, 7);
+  context.lineTo(0, 10);
+  context.lineTo(5, 7);
+  context.lineTo(0, 3);
+  context.closePath();
+  context.stroke();
+  context.fillStyle = "rgba(243, 230, 178, 0.88)";
+  context.beginPath();
+  context.arc(glintX, -9, 1.7, 0, Math.PI * 2);
+  context.fill();
+  context.restore();
+
+  context.restore();
+}
+
 function drawPlatforms() {
   for (const platform of platforms) {
     context.fillStyle = platform.goal ? "#c8a966" : "#769a69";
@@ -257,6 +334,15 @@ function drawPlatforms() {
       context.beginPath();
       context.arc(platform.x + platform.width / 2, platform.y - 7, 3, 0, Math.PI * 2);
       context.fill();
+    }
+
+    if (platform.mirror) {
+      drawHeliostat(
+        platform.x + platform.mirror.offset,
+        platform.y,
+        platform.mirror.scale,
+        platform.mirror.phase,
+      );
     }
   }
 }
