@@ -12,6 +12,9 @@ spotlightCanvas.width = WORLD.width;
 spotlightCanvas.height = WORLD.height;
 const spotlightContext = spotlightCanvas.getContext("2d");
 const SUN = { x: 744, y: 128 };
+const SUN_CYCLE_SECONDS = 80;
+const SUN_SWAY_X = 42;
+const SUN_SWAY_Y = 18;
 const RECEIVER = { x: 892, y: 220, radius: 20 };
 const MIRROR_STEP = Math.PI / 8;
 const BEAM_RADIUS = 16;
@@ -40,8 +43,8 @@ const baseCounterweightSpeeds = counterweights.map((counterweight) => counterwei
 const LEVELS = [
   {
     title: "First Light",
-    description: "Set two jade switches in either order, then reach the exit gate.",
-    startMessage: "Level 1: Set both jade switches to open the gate.",
+    description: "Set two jade switches in either order; watch the sun drift, then reach the exit.",
+    startMessage: "Level 1: Set both jade switches and watch the moving sun.",
     switches: [{ x: 100, y: 450 }, { x: 420, y: 382 }],
     mirrorTargets: [15, 15, 15],
     counterweightSpeed: 1,
@@ -50,8 +53,8 @@ const LEVELS = [
   },
   {
     title: "The Ordered Court",
-    description: "Follow the glowing switch sequence and align the mirrors to the receiver.",
-    startMessage: "Level 2: Follow the glowing switch sequence.",
+    description: "Follow the glowing switch sequence and align mirrors as the sun moves.",
+    startMessage: "Level 2: Follow the sequence and track the moving sunlight.",
     switches: [{ x: 100, y: 450 }, { x: 420, y: 382 }, { x: 690, y: 312 }],
     mirrorTargets: [3, 9, 5],
     counterweightSpeed: 1.12,
@@ -60,8 +63,8 @@ const LEVELS = [
   },
   {
     title: "The Jade Constellation",
-    description: "Solve the four-switch sequence and charge every sunlight collector.",
-    startMessage: "Level 3: Follow the sequence and light every collector.",
+    description: "Solve the four-switch sequence and charge every collector as the sun shifts.",
+    startMessage: "Level 3: Follow the sequence; time the sunlight across all collectors.",
     switches: [{ x: 100, y: 450 }, { x: 420, y: 382 }, { x: 690, y: 312 }, { x: 852, y: 235 }],
     mirrorTargets: [11, 4, 8],
     counterweightSpeed: 1.24,
@@ -85,6 +88,18 @@ const game = {
   rewindPath: [],
   rewindElapsed: 0,
 };
+
+function getSolarPhase() {
+  return (game.elapsed % SUN_CYCLE_SECONDS) / SUN_CYCLE_SECONDS * Math.PI * 2;
+}
+
+function getSunPosition() {
+  const phase = getSolarPhase();
+  return {
+    x: SUN.x + Math.sin(phase) * SUN_SWAY_X,
+    y: SUN.y + (1 - Math.cos(phase)) * SUN_SWAY_Y,
+  };
+}
 
 function getMirrorCenter(platform) {
   return {
@@ -285,7 +300,8 @@ function getMirrorOptics(platform, source, target, targetRadius) {
 function traceLightPath() {
   const mirrors = platforms.filter((platform) => platform.mirror);
   const rays = [];
-  let source = SUN;
+  const sun = getSunPosition();
+  let source = sun;
   let active = true;
   let linked = 0;
 
@@ -348,7 +364,7 @@ function traceLightPath() {
     };
   });
 
-  return { rays, linked, receiverLit: Boolean(finalRay && finalRay.hit), collectors };
+  return { sun, rays, linked, receiverLit: Boolean(finalRay && finalRay.hit), collectors };
 }
 
 function startRewind() {
@@ -614,7 +630,7 @@ function update(dt) {
   }
 }
 
-function drawBackground() {
+function drawBackground(sun) {
   const sky = context.createLinearGradient(0, 0, 0, WORLD.height);
   sky.addColorStop(0, "#14251d");
   sky.addColorStop(0.65, "#253b2d");
@@ -622,11 +638,11 @@ function drawBackground() {
   context.fillStyle = sky;
   context.fillRect(0, 0, WORLD.width, WORLD.height);
 
-  const glow = context.createRadialGradient(740, 128, 12, 740, 128, 340);
+  const glow = context.createRadialGradient(sun.x, sun.y, 12, sun.x, sun.y, 340);
   glow.addColorStop(0, "rgba(227, 192, 119, 0.20)");
   glow.addColorStop(1, "rgba(227, 192, 119, 0)");
   context.fillStyle = glow;
-  context.fillRect(340, 0, 620, 400);
+  context.fillRect(0, 0, WORLD.width, 400);
 
   context.strokeStyle = "rgba(221, 231, 207, 0.055)";
   context.lineWidth = 1;
@@ -643,7 +659,7 @@ function drawBackground() {
 
   context.fillStyle = "#e9c77e";
   context.beginPath();
-  context.arc(744, 128, 28, 0, Math.PI * 2);
+  context.arc(sun.x, sun.y, 28, 0, Math.PI * 2);
   context.fill();
 
   context.strokeStyle = "rgba(233, 199, 126, 0.24)";
@@ -651,8 +667,8 @@ function drawBackground() {
   for (let i = 0; i < 12; i += 1) {
     const angle = (Math.PI * 2 * i) / 12;
     context.beginPath();
-    context.moveTo(744 + Math.cos(angle) * 38, 128 + Math.sin(angle) * 38);
-    context.lineTo(744 + Math.cos(angle) * 54, 128 + Math.sin(angle) * 54);
+    context.moveTo(sun.x + Math.cos(angle) * 38, sun.y + Math.sin(angle) * 38);
+    context.lineTo(sun.x + Math.cos(angle) * 54, sun.y + Math.sin(angle) * 54);
     context.stroke();
   }
 
@@ -1265,6 +1281,7 @@ function drawOverlay(light, spotlightPower) {
   context.fillText(`SWITCHES  ${activatedSwitches}/${puzzleSwitches.length}`, 22, 75);
   context.fillText(`EXIT GATE  ${gateStatus}`, 22, 90);
   context.fillText(`LEVEL ${game.levelIndex + 1}/${LEVELS.length}  ${level.title.toUpperCase()}`, 22, 105);
+  context.fillText(`SOLAR CYCLE  ${String(Math.floor(getSolarPhase() / (Math.PI * 2) * 100)).padStart(2, "0")}%`, 22, 120);
 
   const nearbyMirror = findNearbyMirror();
   if (nearbyMirror) {
@@ -1330,7 +1347,7 @@ function drawOverlay(light, spotlightPower) {
 function render() {
   context.clearRect(0, 0, WORLD.width, WORLD.height);
   const light = traceLightPath();
-  drawBackground();
+  drawBackground(light.sun);
   drawPlatforms(light);
   drawPuzzleMechanisms();
   drawCounterweights();
