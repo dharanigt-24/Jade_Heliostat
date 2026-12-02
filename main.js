@@ -474,10 +474,6 @@ function syncEndScreen() {
 
   const finalVictory = victory && game.levelIndex === LEVELS.length - 1;
   const canContinue = victory && game.levelIndex < getUnlockedLevel();
-  endOverlayElement.setAttribute(
-    "aria-label",
-    gameOver ? "Game over" : finalVictory ? "Victory" : "Level complete",
-  );
   endKickerElement.textContent = gameOver
     ? "RUN OVER"
     : finalVictory
@@ -1866,10 +1862,42 @@ function setControl(control, pressed) {
   keys[control] = pressed;
 }
 
+function keepFocusWithinDialog(event, dialog) {
+  const focusableElements = [...dialog.querySelectorAll(
+    'button:not(:disabled):not([hidden]), a[href], [tabindex]:not([tabindex="-1"])',
+  )].filter((element) => element.getClientRects().length > 0);
+  if (focusableElements.length === 0) {
+    event.preventDefault();
+    return;
+  }
+
+  const activeIndex = focusableElements.indexOf(document.activeElement);
+  if (activeIndex === -1) {
+    event.preventDefault();
+    focusableElements[event.shiftKey ? focusableElements.length - 1 : 0].focus();
+  } else if (event.shiftKey && activeIndex === 0) {
+    event.preventDefault();
+    focusableElements[focusableElements.length - 1].focus();
+  } else if (!event.shiftKey && activeIndex === focusableElements.length - 1) {
+    event.preventDefault();
+    focusableElements[0].focus();
+  }
+}
+
 function handleKeyDown(event) {
   unlockAudio();
   const key = event.key.toLowerCase();
   if (PREVENT_DEFAULT_KEYS.has(key)) event.preventDefault();
+
+  if (key === "tab") {
+    const activeDialog = game.phase === "paused"
+      ? pauseOverlayElement
+      : game.phase === "won" || game.phase === "gameover"
+        ? endOverlayElement
+        : null;
+    if (activeDialog) keepFocusWithinDialog(event, activeDialog);
+    return;
+  }
 
   if ((key === "p" || key === "escape") && !event.repeat) {
     togglePause();

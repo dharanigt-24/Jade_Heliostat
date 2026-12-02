@@ -49,11 +49,20 @@
           >
             Your browser does not support HTML Canvas.
           </canvas>
-          <div class="pause-overlay" id="pause-overlay" aria-label="Game paused" aria-live="polite" hidden>
+          <div
+            class="pause-overlay"
+            id="pause-overlay"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="pause-title"
+            aria-describedby="pause-description"
+            aria-live="polite"
+            hidden
+          >
             <div class="pause-dialog">
               <p class="eyebrow">GAME PAUSED</p>
-              <h2>Take a breath</h2>
-              <p>Sunlight, hazards, and your timer are paused.</p>
+              <h2 id="pause-title">Take a breath</h2>
+              <p id="pause-description">Sunlight, hazards, and your timer are paused.</p>
               <div class="pause-actions">
                 <button class="restart-button resume-button" id="resume-game" type="button">Resume</button>
                 <button class="restart-button" id="restart-paused" type="button">Restart run</button>
@@ -61,7 +70,16 @@
               <p class="pause-hint">Press P or Escape to resume · R to restart</p>
             </div>
           </div>
-          <div class="end-overlay" id="end-overlay" aria-label="Run result" aria-live="polite" hidden>
+          <div
+            class="end-overlay"
+            id="end-overlay"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="end-title"
+            aria-describedby="end-message"
+            aria-live="polite"
+            hidden
+          >
             <div class="end-dialog">
               <p class="eyebrow" id="end-kicker"></p>
               <h2 id="end-title"></h2>
