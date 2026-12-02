@@ -56,6 +56,12 @@ button {
   border-bottom: 1px solid rgba(226, 234, 218, 0.1);
 }
 
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .wordmark {
   display: inline-flex;
   align-items: center;
@@ -92,6 +98,10 @@ button {
   cursor: pointer;
   font-size: 12px;
   transition: border-color 160ms ease, background 160ms ease;
+}
+
+.restart-button[hidden] {
+  display: none;
 }
 
 .restart-button:hover {
@@ -244,6 +254,14 @@ a:focus-visible {
 
   .topbar {
     height: 68px;
+  }
+
+  .topbar-actions {
+    gap: 6px;
+  }
+
+  .restart-button {
+    padding-inline: 8px;
   }
 
   .game {

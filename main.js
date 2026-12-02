@@ -2,6 +2,9 @@ const canvas = document.querySelector("#game");
 const context = canvas.getContext("2d");
 const statusElement = document.querySelector("#status");
 const restartButton = document.querySelector("#restart");
+const nextLevelButton = document.querySelector("#next-level");
+const levelNoteElement = document.querySelector("#level-note");
+const levelTitleElement = document.querySelector("#level-title");
 
 const WORLD = { width: 960, height: 540 };
 const spotlightCanvas = document.createElement("canvas");
@@ -33,6 +36,39 @@ const counterweights = [
   { anchorX: 582, anchorY: 180, length: 110, radius: 20, swing: 0.5, speed: 1.04, phase: 1.9, cracks: 1, hitUntil: 0, broken: false, brokenAt: 0 },
   { anchorX: 795, anchorY: 65, length: 120, radius: 19, swing: 0.45, speed: 0.76, phase: 3.1, cracks: 1, hitUntil: 0, broken: false, brokenAt: 0 },
 ];
+const baseCounterweightSpeeds = counterweights.map((counterweight) => counterweight.speed);
+const LEVELS = [
+  {
+    title: "First Light",
+    description: "Set two jade switches in either order, then reach the exit gate.",
+    startMessage: "Level 1: Set both jade switches to open the gate.",
+    switches: [{ x: 100, y: 450 }, { x: 420, y: 382 }],
+    mirrorTargets: [15, 15, 15],
+    counterweightSpeed: 1,
+    switchSequence: null,
+    lightRequirement: "none",
+  },
+  {
+    title: "The Ordered Court",
+    description: "Follow the glowing switch sequence and align the mirrors to the receiver.",
+    startMessage: "Level 2: Follow the glowing switch sequence.",
+    switches: [{ x: 100, y: 450 }, { x: 420, y: 382 }, { x: 690, y: 312 }],
+    mirrorTargets: [3, 9, 5],
+    counterweightSpeed: 1.12,
+    switchSequence: [1, 0, 2],
+    lightRequirement: "receiver",
+  },
+  {
+    title: "The Jade Constellation",
+    description: "Solve the four-switch sequence and charge every sunlight collector.",
+    startMessage: "Level 3: Follow the sequence and light every collector.",
+    switches: [{ x: 100, y: 450 }, { x: 420, y: 382 }, { x: 690, y: 312 }, { x: 852, y: 235 }],
+    mirrorTargets: [11, 4, 8],
+    counterweightSpeed: 1.24,
+    switchSequence: [0, 2, 1, 3],
+    lightRequirement: "collectors",
+  },
+];
 const keys = { left: false, right: false, jump: false, run: false, interact: false };
 const player = {
   x: 76, y: 410, width: 26, height: 40, vx: 0, vy: 0, grounded: true, facing: 1,
@@ -40,6 +76,8 @@ const player = {
 const checkpoint = { x: player.x, y: player.y, index: 0 };
 const game = {
   phase: "playing",
+  levelIndex: 0,
+  switchSequenceIndex: 0,
   elapsed: 0,
   message: "Reach the sunlit platform.",
   messageTimer: 0,
@@ -101,7 +139,17 @@ function setMessage(message, duration = 0) {
   statusElement.textContent = message;
 }
 
-function resetGame() {
+function startLevel(levelIndex) {
+  const level = LEVELS[levelIndex];
+  game.levelIndex = levelIndex;
+  game.switchSequenceIndex = 0;
+  game.phase = "playing";
+  game.elapsed = 0;
+  game.messageTimer = 0;
+  game.jumpTrail = [];
+  game.rewindPath = [];
+  game.rewindElapsed = 0;
+
   player.x = 76;
   player.y = 410;
   player.vx = 0;
@@ -111,26 +159,37 @@ function resetGame() {
   checkpoint.x = player.x;
   checkpoint.y = player.y;
   checkpoint.index = 0;
-  game.phase = "playing";
-  game.elapsed = 0;
-  game.jumpTrail = [];
-  game.rewindPath = [];
-  game.rewindElapsed = 0;
+  let mirrorIndex = 0;
   for (const platform of platforms) {
-    if (platform.mirror) platform.mirror.angleStep = 0;
+    if (!platform.mirror) continue;
+    platform.mirror.angleStep = 0;
+    platform.mirror.targetStep = level.mirrorTargets[mirrorIndex];
+    mirrorIndex += 1;
   }
-  for (const counterweight of counterweights) {
+  configureMirrorMounts();
+  for (let i = 0; i < counterweights.length; i += 1) {
+    const counterweight = counterweights[i];
     counterweight.cracks = 1;
     counterweight.hitUntil = 0;
     counterweight.broken = false;
     counterweight.brokenAt = 0;
+    counterweight.speed = baseCounterweightSpeeds[i] * level.counterweightSpeed;
   }
-  for (const puzzleSwitch of puzzleSwitches) {
-    puzzleSwitch.activated = false;
-  }
+  puzzleSwitches.splice(
+    0,
+    puzzleSwitches.length,
+    ...level.switches.map((puzzleSwitch) => ({ ...puzzleSwitch, activated: false })),
+  );
   exitGate.progress = 0;
-  setMessage("Reach the sunlit platform.");
+  levelTitleElement.textContent = level.title;
+  levelNoteElement.textContent = level.description;
+  nextLevelButton.hidden = true;
+  setMessage(level.startMessage);
   releaseControls();
+}
+
+function resetGame() {
+  startLevel(0);
 }
 
 function jump() {
@@ -367,6 +426,25 @@ function findNearbyPuzzleSwitch() {
   );
 }
 
+function getCurrentLevel() {
+  return LEVELS[game.levelIndex];
+}
+
+function arePuzzleRequirementsMet(light) {
+  const level = getCurrentLevel();
+  const switchesComplete = level.switchSequence
+    ? game.switchSequenceIndex === level.switchSequence.length
+    : puzzleSwitches.every((puzzleSwitch) => puzzleSwitch.activated);
+  if (!switchesComplete) return false;
+  if (level.lightRequirement === "none") return true;
+  const readings = light || traceLightPath();
+  if (level.lightRequirement === "receiver") return readings.receiverLit;
+  if (level.lightRequirement === "collectors") {
+    return readings.collectors.every((collector) => collector.sufficient);
+  }
+  return true;
+}
+
 function toggleNearbyPuzzleSwitch() {
   if (game.phase !== "playing") return;
   const puzzleSwitch = findNearbyPuzzleSwitch();
@@ -375,12 +453,43 @@ function toggleNearbyPuzzleSwitch() {
     return;
   }
 
-  puzzleSwitch.activated = !puzzleSwitch.activated;
-  const activatedCount = puzzleSwitches.filter((item) => item.activated).length;
-  if (activatedCount === puzzleSwitches.length) {
-    setMessage("Both switches are set. The exit gate is opening.", 2.2);
+  const level = getCurrentLevel();
+  const switchIndex = puzzleSwitches.indexOf(puzzleSwitch);
+  if (level.switchSequence) {
+    if (puzzleSwitch.activated) {
+      setMessage("That switch is latched. Follow the glowing plate.", 1.8);
+      return;
+    }
+
+    if (switchIndex !== level.switchSequence[game.switchSequenceIndex]) {
+      game.switchSequenceIndex = 0;
+      for (const item of puzzleSwitches) item.activated = false;
+      setMessage("Wrong order. The sequence reset to the glowing plate.", 2.2);
+      return;
+    }
+
+    puzzleSwitch.activated = true;
+    game.switchSequenceIndex += 1;
+  } else {
+    puzzleSwitch.activated = !puzzleSwitch.activated;
+  }
+
+  const switchCount = level.switchSequence
+    ? game.switchSequenceIndex
+    : puzzleSwitches.filter((item) => item.activated).length;
+  if (arePuzzleRequirementsMet()) {
+    setMessage("Puzzle solved. The exit gate is opening.", 2.2);
+  } else if (switchCount === puzzleSwitches.length) {
+    setMessage(
+      level.lightRequirement === "receiver"
+        ? "Switch sequence set. Align the mirrors to the receiver."
+        : "Switch sequence set. Charge every sunlight collector.",
+      2.2,
+    );
+  } else if (level.switchSequence) {
+    setMessage(`Switch ${switchCount}/${puzzleSwitches.length} set. Follow the glowing plate.`, 2.2);
   } else if (puzzleSwitch.activated) {
-    setMessage(`Switch set. Activate the other switch to open the gate.`, 2.2);
+    setMessage("Switch set. Activate the other switch to open the gate.", 2.2);
   } else {
     setMessage("Switch released. The exit gate needs both switches.", 2.2);
   }
@@ -390,12 +499,18 @@ function finishGame() {
   game.phase = "won";
   player.vx = 0;
   releaseControls();
-  setMessage("You made it. The valley is yours.", 0);
+  nextLevelButton.hidden = game.levelIndex === LEVELS.length - 1;
+  setMessage(
+    game.levelIndex === LEVELS.length - 1
+      ? "All three puzzle courts are complete."
+      : `${getCurrentLevel().title} complete. Continue to the next level.`,
+    0,
+  );
 }
 
 function update(dt) {
   game.elapsed += dt;
-  const gateTarget = puzzleSwitches.every((puzzleSwitch) => puzzleSwitch.activated) ? 1 : 0;
+  const gateTarget = arePuzzleRequirementsMet() ? 1 : 0;
   exitGate.progress += (gateTarget - exitGate.progress) * Math.min(1, dt * 3);
 
   if (keys.interact) {
@@ -721,10 +836,23 @@ function drawSunlightCollectors(light) {
 }
 
 function drawPuzzleMechanisms() {
-  for (const puzzleSwitch of puzzleSwitches) {
+  const level = getCurrentLevel();
+  const nextSwitchIndex = level.switchSequence
+    ? level.switchSequence[game.switchSequenceIndex]
+    : -1;
+  for (let i = 0; i < puzzleSwitches.length; i += 1) {
+    const puzzleSwitch = puzzleSwitches[i];
     const active = puzzleSwitch.activated;
     context.save();
     context.translate(puzzleSwitch.x, puzzleSwitch.y);
+    if (i === nextSwitchIndex && !active) {
+      const pulse = (Math.sin(game.elapsed * 4) + 1) / 2;
+      context.strokeStyle = `rgba(226, 218, 147, ${0.45 + pulse * 0.45})`;
+      context.lineWidth = 2;
+      context.beginPath();
+      context.ellipse(0, -5, 17 + pulse * 2, 7 + pulse, 0, 0, Math.PI * 2);
+      context.stroke();
+    }
     context.fillStyle = "#344239";
     context.fillRect(-15, -4, 30, 5);
     context.fillStyle = active ? "#8ebd79" : "#7f795e";
@@ -1121,8 +1249,13 @@ function drawPlayer() {
 }
 
 function drawOverlay(light, spotlightPower) {
+  const level = getCurrentLevel();
   const chargedCollectors = light.collectors.filter((collector) => collector.sufficient).length;
-  const activatedSwitches = puzzleSwitches.filter((puzzleSwitch) => puzzleSwitch.activated).length;
+  const activatedSwitches = level.switchSequence
+    ? game.switchSequenceIndex
+    : puzzleSwitches.filter((puzzleSwitch) => puzzleSwitch.activated).length;
+  const puzzleSolved = arePuzzleRequirementsMet(light);
+  const gateStatus = exitGate.progress >= 0.98 ? "OPEN" : puzzleSolved ? "OPENING" : "SEALED";
   context.textAlign = "left";
   context.fillStyle = "rgba(224, 232, 214, 0.72)";
   context.font = "10px monospace";
@@ -1130,7 +1263,8 @@ function drawOverlay(light, spotlightPower) {
   context.fillText(`COLLECTORS  ${chargedCollectors}/${light.collectors.length}`, 22, 45);
   context.fillText(`SPOTLIGHT  ${spotlightPower > 0 ? "ACTIVE" : "OFF"}`, 22, 60);
   context.fillText(`SWITCHES  ${activatedSwitches}/${puzzleSwitches.length}`, 22, 75);
-  context.fillText(`EXIT GATE  ${exitGate.progress >= 0.98 ? "OPEN" : "SEALED"}`, 22, 90);
+  context.fillText(`EXIT GATE  ${gateStatus}`, 22, 90);
+  context.fillText(`LEVEL ${game.levelIndex + 1}/${LEVELS.length}  ${level.title.toUpperCase()}`, 22, 105);
 
   const nearbyMirror = findNearbyMirror();
   if (nearbyMirror) {
@@ -1169,13 +1303,27 @@ function drawOverlay(light, spotlightPower) {
     context.textAlign = "center";
     context.fillStyle = "#e7d49e";
     context.font = "500 13px monospace";
-    context.fillText("THE HELIOSTAT IS ALIGNED", WORLD.width / 2, 230);
+    context.fillText(
+      game.levelIndex === LEVELS.length - 1 ? "ALL PUZZLE COURTS RESTORED" : "COURT COMPLETE",
+      WORLD.width / 2,
+      230,
+    );
     context.fillStyle = "#f0eee3";
     context.font = "500 36px sans-serif";
-    context.fillText("A good place to pause.", WORLD.width / 2, 278);
+    context.fillText(
+      game.levelIndex === LEVELS.length - 1 ? "A good place to pause." : level.title,
+      WORLD.width / 2,
+      278,
+    );
     context.fillStyle = "rgba(240, 238, 227, 0.72)";
     context.font = "13px sans-serif";
-    context.fillText("Restart whenever you're ready.", WORLD.width / 2, 308);
+    context.fillText(
+      game.levelIndex === LEVELS.length - 1
+        ? "Restart to revisit the first court."
+        : "Press Enter or choose Next level.",
+      WORLD.width / 2,
+      308,
+    );
   }
 }
 
@@ -1209,9 +1357,13 @@ function setControl(control, pressed) {
 
 function handleKeyDown(event) {
   const key = event.key.toLowerCase();
-  const controls = ["arrowleft", "arrowright", "arrowup", " ", "a", "d", "w", "shift", "e", "q", "f"];
+  const controls = ["arrowleft", "arrowright", "arrowup", " ", "a", "d", "w", "shift", "e", "q", "f", "enter"];
   if (controls.includes(key)) event.preventDefault();
 
+  if (key === "enter" && game.phase === "won" && game.levelIndex < LEVELS.length - 1) {
+    startLevel(game.levelIndex + 1);
+    return;
+  }
   if (key === "arrowleft" || key === "a") setControl("left", true);
   if (key === "arrowright" || key === "d") setControl("right", true);
   if (key === "shift") setControl("run", true);
@@ -1269,6 +1421,11 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) releaseControls();
 });
 restartButton.addEventListener("click", resetGame);
+nextLevelButton.addEventListener("click", () => {
+  if (game.phase === "won" && game.levelIndex < LEVELS.length - 1) {
+    startLevel(game.levelIndex + 1);
+  }
+});
 canvas.addEventListener("pointerdown", handleCanvasPointerDown);
 
 document.querySelectorAll("[data-control]").forEach((button) => {
@@ -1283,5 +1440,6 @@ document.querySelectorAll("[data-control]").forEach((button) => {
   button.addEventListener("lostpointercapture", () => setControl(control, false));
 });
 
+startLevel(0);
 resizeCanvas();
 window.requestAnimationFrame(frame);
