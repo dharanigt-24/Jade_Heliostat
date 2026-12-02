@@ -10,8 +10,10 @@ const platforms = [
   { x: 620, y: 312, width: 145, checkpoint: 2 },
   { x: 825, y: 235, width: 135, checkpoint: 3, goal: true },
 ];
-const keys = { left: false, right: false, jump: false };
-const player = { x: 76, y: 410, width: 26, height: 40, vx: 0, vy: 0, grounded: true };
+const keys = { left: false, right: false, jump: false, run: false };
+const player = {
+  x: 76, y: 410, width: 26, height: 40, vx: 0, vy: 0, grounded: true, facing: 1,
+};
 const checkpoint = { x: player.x, y: player.y, index: 0 };
 const game = {
   phase: "playing",
@@ -119,7 +121,8 @@ function update(dt) {
   }
 
   const direction = Number(keys.right) - Number(keys.left);
-  player.vx = direction * 250;
+  if (direction !== 0) player.facing = direction;
+  player.vx = direction * (keys.run ? 360 : 250);
 
   const previousBottom = player.y + player.height;
   player.x += player.vx * dt;
@@ -250,12 +253,18 @@ function drawPlatforms() {
 
 function drawPlayer() {
   const centerX = player.x + player.width / 2;
-  const centerY = player.y + player.height / 2;
   const isRewinding = game.phase === "rewinding";
+  const moving = player.grounded && Math.abs(player.vx) > 0;
+  const running = moving && keys.run;
+  const cycle = game.elapsed * (running ? 17 : 11);
+  const stride = moving ? Math.sin(cycle) : 0;
+  const bob = moving ? Math.abs(Math.cos(cycle)) * (running ? 1.8 : 1.1) : Math.sin(game.elapsed * 2.8) * 0.6;
+  const airborne = !player.grounded && !isRewinding;
+  const jumpTuck = airborne ? Math.min(Math.abs(player.vy) / 600, 1) : 0;
 
   if (isRewinding && game.rewindPath.length > 1) {
     context.beginPath();
-    context.moveTo(centerX, centerY);
+    context.moveTo(centerX, player.y + player.height / 2);
     for (let i = 0; i < game.rewindPath.length; i += 5) {
       const point = game.rewindPath[i];
       context.lineTo(point.x + player.width / 2, point.y + player.height / 2);
@@ -267,20 +276,121 @@ function drawPlayer() {
     context.setLineDash([]);
   }
 
-  context.fillStyle = "rgba(6, 14, 10, 0.24)";
+  context.fillStyle = isRewinding ? "rgba(176, 224, 179, 0.28)" : "rgba(6, 14, 10, 0.24)";
   context.beginPath();
-  context.ellipse(centerX, player.y + player.height + 4, 18, 5, 0, 0, Math.PI * 2);
+  context.ellipse(centerX, player.y + player.height + 4, airborne ? 13 : 17, 4, 0, 0, Math.PI * 2);
   context.fill();
 
-  context.fillStyle = isRewinding ? "#b3e5b3" : "#e2d7b4";
+  context.save();
+  context.translate(centerX, player.y + player.height - bob);
+  context.scale(player.facing, 1);
+  const robe = isRewinding ? "#b3e5b3" : "#416b50";
+  const robeShade = isRewinding ? "#83bd91" : "#294a38";
+  const skin = isRewinding ? "#d9f0cf" : "#d9b990";
+
+  if (airborne) {
+    context.rotate(Math.max(-0.12, Math.min(0.12, -player.vy / 7000)));
+  }
+
+  // Soft split tunic and boots animate from the same stride as the arms.
+  context.lineCap = "round";
+  context.lineWidth = 4;
+  context.strokeStyle = isRewinding ? "#b3e5b3" : "#342f28";
+  const legSwing = airborne ? 2.3 : stride * (running ? 4.1 : 2.8);
+  for (const side of [-1, 1]) {
+    const legX = side * 4;
+    const legKick = side * legSwing;
+    context.beginPath();
+    context.moveTo(legX, -12);
+    context.lineTo(legX + legKick, -4 - (airborne ? jumpTuck * (side === player.facing ? 3 : 0) : 0));
+    context.stroke();
+    context.fillStyle = isRewinding ? "#9fd3a5" : "#b99b6c";
+    context.beginPath();
+    context.ellipse(legX + legKick + 1.5, -3.2, 3.3, 1.8, 0, 0, Math.PI * 2);
+    context.fill();
+  }
+
+  context.fillStyle = robe;
   context.beginPath();
-  context.roundRect(player.x, player.y, player.width, player.height, 7);
+  context.moveTo(-7, -29);
+  context.quadraticCurveTo(-10, -26, -9, -20);
+  context.lineTo(-11, -7);
+  context.quadraticCurveTo(0, -4, 11, -7);
+  context.lineTo(9, -20);
+  context.quadraticCurveTo(10, -27, 7, -29);
+  context.closePath();
   context.fill();
-  context.fillStyle = "#304b37";
-  context.fillRect(player.x + 7, player.y + 12, 4, 4);
-  context.fillRect(player.x + 17, player.y + 12, 4, 4);
-  context.fillStyle = "rgba(48, 75, 55, 0.35)";
-  context.fillRect(player.x + 6, player.y + 30, 14, 3);
+  context.fillStyle = robeShade;
+  context.beginPath();
+  context.moveTo(1, -28);
+  context.lineTo(4, -8);
+  context.lineTo(10, -7);
+  context.lineTo(8, -23);
+  context.closePath();
+  context.fill();
+
+  context.strokeStyle = isRewinding ? "#d5f1cb" : "#d5b875";
+  context.lineWidth = 1.5;
+  context.beginPath();
+  context.moveTo(-7, -14);
+  context.quadraticCurveTo(0, -12, 8, -14);
+  context.stroke();
+  context.fillStyle = isRewinding ? "#d5f1cb" : "#d5b875";
+  context.fillRect(-1, -15, 3, 3);
+
+  const armSwing = airborne ? -2 : stride * (running ? 4.2 : 2.8);
+  context.strokeStyle = robe;
+  context.lineWidth = 4.2;
+  context.beginPath();
+  context.moveTo(-7, -25);
+  context.lineTo(-10 - armSwing, -17);
+  context.stroke();
+  context.fillStyle = skin;
+  context.beginPath();
+  context.arc(-10 - armSwing, -16.5, 2.1, 0, Math.PI * 2);
+  context.fill();
+
+  context.strokeStyle = robeShade;
+  context.lineWidth = 4.2;
+  context.beginPath();
+  context.moveTo(7, -25);
+  context.lineTo(10 + armSwing, -17);
+  context.stroke();
+  context.fillStyle = skin;
+  context.beginPath();
+  context.arc(10 + armSwing, -16.5, 2.1, 0, Math.PI * 2);
+  context.fill();
+
+  context.fillStyle = skin;
+  context.beginPath();
+  context.arc(0, -33 + (airborne ? -1 : 0), 5.7, 0, Math.PI * 2);
+  context.fill();
+  context.fillStyle = isRewinding ? "#b3e5b3" : "#292d25";
+  context.beginPath();
+  context.arc(0, -35.2 + (airborne ? -1 : 0), 5.8, Math.PI, Math.PI * 2);
+  context.lineTo(5.1, -32);
+  context.quadraticCurveTo(0, -34, -5.3, -31.5);
+  context.closePath();
+  context.fill();
+  context.fillStyle = isRewinding ? "#d9f0cf" : "#d5b875";
+  context.fillRect(-5, -31.3, 10, 1.4);
+  context.fillStyle = isRewinding ? "#365c42" : "#594735";
+  context.fillRect(2.1, -33.2 + (airborne ? -1 : 0), 1.2, 1.2);
+
+  if (!isRewinding) {
+    context.fillStyle = "#a78353";
+    context.beginPath();
+    context.ellipse(-7, -19, 3.8, 4.8, -0.3, 0, Math.PI * 2);
+    context.fill();
+    context.strokeStyle = "#d5b875";
+    context.lineWidth = 1;
+    context.beginPath();
+    context.moveTo(-8, -21);
+    context.lineTo(-6, -17);
+    context.stroke();
+  }
+
+  context.restore();
 }
 
 function drawOverlay() {
@@ -333,11 +443,12 @@ function setControl(control, pressed) {
 
 function handleKeyDown(event) {
   const key = event.key.toLowerCase();
-  const controls = ["arrowleft", "arrowright", "arrowup", " ", "a", "d", "w"];
+  const controls = ["arrowleft", "arrowright", "arrowup", " ", "a", "d", "w", "shift"];
   if (controls.includes(key)) event.preventDefault();
 
   if (key === "arrowleft" || key === "a") setControl("left", true);
   if (key === "arrowright" || key === "d") setControl("right", true);
+  if (key === "shift") setControl("run", true);
   if ((key === "arrowup" || key === " " || key === "w") && !event.repeat) {
     setControl("jump", true);
   }
@@ -347,12 +458,14 @@ function handleKeyUp(event) {
   const key = event.key.toLowerCase();
   if (key === "arrowleft" || key === "a") setControl("left", false);
   if (key === "arrowright" || key === "d") setControl("right", false);
+  if (key === "shift") setControl("run", false);
 }
 
 function releaseControls() {
   keys.left = false;
   keys.right = false;
   keys.jump = false;
+  keys.run = false;
 }
 
 window.addEventListener("resize", resizeCanvas);
