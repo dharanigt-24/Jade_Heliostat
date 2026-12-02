@@ -23,12 +23,17 @@ const platforms = [
   { x: 620, y: 312, width: 145, checkpoint: 2, mirror: { offset: 108, scale: 0.9, phase: 2.8, angleStep: 0, targetStep: 15 } },
   { x: 825, y: 235, width: 135, checkpoint: 3, goal: true },
 ];
+const puzzleSwitches = [
+  { x: 100, y: 450, activated: false },
+  { x: 420, y: 382, activated: false },
+];
+const exitGate = { x: 922, progress: 0 };
 const counterweights = [
   { anchorX: 335, anchorY: 205, length: 145, radius: 20, swing: 0.46, speed: 0.88, phase: 0.2, cracks: 1, hitUntil: 0, broken: false, brokenAt: 0 },
   { anchorX: 582, anchorY: 180, length: 110, radius: 20, swing: 0.5, speed: 1.04, phase: 1.9, cracks: 1, hitUntil: 0, broken: false, brokenAt: 0 },
   { anchorX: 795, anchorY: 65, length: 120, radius: 19, swing: 0.45, speed: 0.76, phase: 3.1, cracks: 1, hitUntil: 0, broken: false, brokenAt: 0 },
 ];
-const keys = { left: false, right: false, jump: false, run: false };
+const keys = { left: false, right: false, jump: false, run: false, interact: false };
 const player = {
   x: 76, y: 410, width: 26, height: 40, vx: 0, vy: 0, grounded: true, facing: 1,
 };
@@ -120,6 +125,10 @@ function resetGame() {
     counterweight.broken = false;
     counterweight.brokenAt = 0;
   }
+  for (const puzzleSwitch of puzzleSwitches) {
+    puzzleSwitch.activated = false;
+  }
+  exitGate.progress = 0;
   setMessage("Reach the sunlit platform.");
   releaseControls();
 }
@@ -350,8 +359,49 @@ function checkCounterweightCollisions() {
   }
 }
 
+function findNearbyPuzzleSwitch() {
+  const playerX = player.x + player.width / 2;
+  const playerY = player.y + player.height;
+  return puzzleSwitches.find((puzzleSwitch) =>
+    Math.hypot(playerX - puzzleSwitch.x, playerY - puzzleSwitch.y) <= 46,
+  );
+}
+
+function toggleNearbyPuzzleSwitch() {
+  if (game.phase !== "playing") return;
+  const puzzleSwitch = findNearbyPuzzleSwitch();
+  if (!puzzleSwitch) {
+    setMessage("Move closer to a jade switch to use it.", 1.5);
+    return;
+  }
+
+  puzzleSwitch.activated = !puzzleSwitch.activated;
+  const activatedCount = puzzleSwitches.filter((item) => item.activated).length;
+  if (activatedCount === puzzleSwitches.length) {
+    setMessage("Both switches are set. The exit gate is opening.", 2.2);
+  } else if (puzzleSwitch.activated) {
+    setMessage(`Switch set. Activate the other switch to open the gate.`, 2.2);
+  } else {
+    setMessage("Switch released. The exit gate needs both switches.", 2.2);
+  }
+}
+
+function finishGame() {
+  game.phase = "won";
+  player.vx = 0;
+  releaseControls();
+  setMessage("You made it. The valley is yours.", 0);
+}
+
 function update(dt) {
   game.elapsed += dt;
+  const gateTarget = puzzleSwitches.every((puzzleSwitch) => puzzleSwitch.activated) ? 1 : 0;
+  exitGate.progress += (gateTarget - exitGate.progress) * Math.min(1, dt * 3);
+
+  if (keys.interact) {
+    keys.interact = false;
+    if (game.phase === "playing") toggleNearbyPuzzleSwitch();
+  }
 
   if (game.phase === "rewinding") {
     updateRewind(dt);
@@ -399,16 +449,21 @@ function update(dt) {
       player.vy = 0;
       player.grounded = true;
       game.jumpTrail = [];
-      checkpoint.x = player.x;
-      checkpoint.y = player.y;
-      checkpoint.index = platform.checkpoint;
 
       if (platform.goal) {
-        game.phase = "won";
-        player.vx = 0;
-        releaseControls();
-        setMessage("You made it. The valley is yours.", 0);
-      } else if (reachedNewCheckpoint) {
+        setMessage(
+          exitGate.progress >= 0.98
+            ? "The exit is open. Step through the gate."
+            : "The exit is sealed. Activate both jade switches.",
+          2.2,
+        );
+      } else {
+        checkpoint.x = player.x;
+        checkpoint.y = player.y;
+        checkpoint.index = platform.checkpoint;
+      }
+
+      if (!platform.goal && reachedNewCheckpoint) {
         setMessage(`Checkpoint ${String(platform.checkpoint).padStart(2, "0")} reached.`, 1.8);
       }
     } else {
@@ -423,6 +478,17 @@ function update(dt) {
 
   if (player.y > WORLD.height + 80) {
     startRewind();
+  }
+
+  const goalPlatform = platforms.find((platform) => platform.goal);
+  if (
+    game.phase === "playing"
+    && exitGate.progress >= 0.98
+    && player.grounded
+    && player.y + player.height === goalPlatform.y
+    && player.x + player.width >= exitGate.x
+  ) {
+    finishGame();
   }
 
   if (game.messageTimer > 0) {
@@ -652,6 +718,59 @@ function drawSunlightCollectors(light) {
   for (let i = 0; i < sunlightCollectors.length; i += 1) {
     drawSunlightCollector(sunlightCollectors[i], light.collectors[i]);
   }
+}
+
+function drawPuzzleMechanisms() {
+  for (const puzzleSwitch of puzzleSwitches) {
+    const active = puzzleSwitch.activated;
+    context.save();
+    context.translate(puzzleSwitch.x, puzzleSwitch.y);
+    context.fillStyle = "#344239";
+    context.fillRect(-15, -4, 30, 5);
+    context.fillStyle = active ? "#8ebd79" : "#7f795e";
+    context.beginPath();
+    context.ellipse(0, -4, 13, 4, 0, 0, Math.PI * 2);
+    context.fill();
+    context.strokeStyle = active ? "#d4d69b" : "#b7a16d";
+    context.lineWidth = 1.2;
+    context.stroke();
+    context.fillStyle = "#303a31";
+    context.beginPath();
+    context.arc(0, -5, 5, 0, Math.PI * 2);
+    context.fill();
+    context.strokeStyle = active ? "#d6df9e" : "#c0aa74";
+    context.lineWidth = 2.2;
+    context.beginPath();
+    context.moveTo(0, -5);
+    context.lineTo(active ? -4 : 4, -13);
+    context.stroke();
+    context.fillStyle = active ? "#d8e6a7" : "#c0aa74";
+    context.beginPath();
+    context.arc(active ? -4 : 4, -13, 2.3, 0, Math.PI * 2);
+    context.fill();
+    context.restore();
+  }
+
+  const goalPlatform = platforms.find((platform) => platform.goal);
+  const gateY = goalPlatform.y - 61 - exitGate.progress * 64;
+  context.save();
+  context.fillStyle = "#475343";
+  context.fillRect(exitGate.x - 22, goalPlatform.y - 68, 7, 68);
+  context.fillRect(exitGate.x + 15, goalPlatform.y - 68, 7, 68);
+  context.fillRect(exitGate.x - 27, goalPlatform.y - 71, 54, 7);
+  context.fillStyle = exitGate.progress > 0.02 ? "rgba(201, 218, 147, 0.22)" : "rgba(12, 22, 16, 0.62)";
+  context.fillRect(exitGate.x - 14, goalPlatform.y - 61, 28, 61);
+  context.fillStyle = "#737665";
+  context.fillRect(exitGate.x - 13, gateY, 26, 61);
+  context.fillStyle = "#4b5145";
+  context.fillRect(exitGate.x - 9, gateY + 5, 18, 51);
+  context.fillStyle = "#b9a875";
+  context.fillRect(exitGate.x - 2, gateY + 9, 4, 43);
+  context.fillStyle = exitGate.progress >= 0.98 ? "#d9e3a0" : "#9c7951";
+  context.beginPath();
+  context.arc(exitGate.x, gateY + 30, 3.5, 0, Math.PI * 2);
+  context.fill();
+  context.restore();
 }
 
 function drawCounterweights() {
@@ -1003,12 +1122,15 @@ function drawPlayer() {
 
 function drawOverlay(light, spotlightPower) {
   const chargedCollectors = light.collectors.filter((collector) => collector.sufficient).length;
+  const activatedSwitches = puzzleSwitches.filter((puzzleSwitch) => puzzleSwitch.activated).length;
   context.textAlign = "left";
   context.fillStyle = "rgba(224, 232, 214, 0.72)";
   context.font = "10px monospace";
   context.fillText(`LIGHT PATH  ${light.linked}/${mirrorCount()}`, 22, 30);
   context.fillText(`COLLECTORS  ${chargedCollectors}/${light.collectors.length}`, 22, 45);
   context.fillText(`SPOTLIGHT  ${spotlightPower > 0 ? "ACTIVE" : "OFF"}`, 22, 60);
+  context.fillText(`SWITCHES  ${activatedSwitches}/${puzzleSwitches.length}`, 22, 75);
+  context.fillText(`EXIT GATE  ${exitGate.progress >= 0.98 ? "OPEN" : "SEALED"}`, 22, 90);
 
   const nearbyMirror = findNearbyMirror();
   if (nearbyMirror) {
@@ -1018,6 +1140,20 @@ function drawOverlay(light, spotlightPower) {
     context.textAlign = "center";
     context.font = "9px monospace";
     context.fillText("E / Q  TURN", nearbyMirror.x, player.y - 11);
+  }
+
+  const nearbySwitch = findNearbyPuzzleSwitch();
+  if (nearbySwitch) {
+    context.fillStyle = "rgba(9, 20, 14, 0.82)";
+    context.fillRect(nearbySwitch.x - 48, player.y - 22, 96, 16);
+    context.fillStyle = "#e7d49e";
+    context.textAlign = "center";
+    context.font = "9px monospace";
+    context.fillText(
+      `F  ${nearbySwitch.activated ? "RELEASE" : "ACTIVATE"}`,
+      nearbySwitch.x,
+      player.y - 11,
+    );
   }
 
   if (game.phase === "rewinding") {
@@ -1048,6 +1184,7 @@ function render() {
   const light = traceLightPath();
   drawBackground();
   drawPlatforms(light);
+  drawPuzzleMechanisms();
   drawCounterweights();
   drawPlayer();
   const spotlightPower = drawSpotlight(light);
@@ -1063,8 +1200,8 @@ function frame(timestamp) {
 }
 
 function setControl(control, pressed) {
-  if (control === "jump") {
-    if (pressed) keys.jump = true;
+  if (control === "jump" || control === "interact") {
+    if (pressed) keys[control] = true;
     return;
   }
   keys[control] = pressed;
@@ -1072,7 +1209,7 @@ function setControl(control, pressed) {
 
 function handleKeyDown(event) {
   const key = event.key.toLowerCase();
-  const controls = ["arrowleft", "arrowright", "arrowup", " ", "a", "d", "w", "shift", "e", "q"];
+  const controls = ["arrowleft", "arrowright", "arrowup", " ", "a", "d", "w", "shift", "e", "q", "f"];
   if (controls.includes(key)) event.preventDefault();
 
   if (key === "arrowleft" || key === "a") setControl("left", true);
@@ -1081,6 +1218,7 @@ function handleKeyDown(event) {
   if ((key === "e" || key === "q") && !event.repeat) {
     rotateNearbyMirror(key === "e" ? 1 : -1);
   }
+  if (key === "f" && !event.repeat) keys.interact = true;
   if ((key === "arrowup" || key === " " || key === "w") && !event.repeat) {
     setControl("jump", true);
   }
@@ -1098,6 +1236,7 @@ function releaseControls() {
   keys.right = false;
   keys.jump = false;
   keys.run = false;
+  keys.interact = false;
 }
 
 function handleCanvasPointerDown(event) {

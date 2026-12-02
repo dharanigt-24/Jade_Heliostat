@@ -30,12 +30,12 @@
             <p class="eyebrow">A LITTLE PLATFORMER</p>
             <h1>Find your footing.</h1>
           </div>
-          <p class="game-note">Time your jumps around the swinging stone weights.</p>
+          <p class="game-note">Activate both jade switches to open the exit gate.</p>
         </div>
         <div class="canvas-frame">
           <canvas
             id="game"
-            aria-label="Platform game with swinging stone counterweights that can crack and break. Use the arrow keys or A and D to move, Shift to run, Space or W to jump, and E or Q near a jade tablet or click a tablet to rotate its mirror."
+            aria-label="Platform game with swinging stone counterweights and two jade switches that open the exit gate. Use the arrow keys or A and D to move, Shift to run, Space or W to jump, E or Q near a jade tablet or click a tablet to rotate its mirror, and F near a switch to activate it."
             role="img"
           >
             Your browser does not support HTML Canvas.
@@ -55,12 +55,15 @@
             <span class="key">SPACE</span> jump
             <span class="control-divider">/</span>
             <span class="key">E</span>/<span class="key">Q</span> rotate nearby mirrors or tap a tablet
+            <span class="control-divider">/</span>
+            <span class="key">F</span> use a nearby switch
           </p>
           <p class="status" id="status" aria-live="polite">Reach the sunlit platform.</p>
         </div>
         <div class="touch-controls" aria-label="Touch controls">
           <button class="touch-button" type="button" data-control="left" aria-label="Move left">←</button>
           <button class="touch-button" type="button" data-control="right" aria-label="Move right">→</button>
+          <button class="touch-button" type="button" data-control="interact" aria-label="Use a nearby switch">USE</button>
           <button class="touch-button jump-button" type="button" data-control="jump" aria-label="Jump">JUMP</button>
         </div>
       </section>
