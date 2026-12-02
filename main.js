@@ -5,10 +5,10 @@ const restartButton = document.querySelector("#restart");
 
 const WORLD = { width: 960, height: 540 };
 const platforms = [
-  { x: 0, y: 450, width: 295, checkpoint: 0 },
-  { x: 375, y: 382, width: 170, checkpoint: 1, mirror: { offset: 132, scale: 0.78, phase: 0.3 } },
-  { x: 620, y: 312, width: 145, checkpoint: 2, mirror: { offset: 108, scale: 0.9, phase: 1.7 } },
-  { x: 825, y: 235, width: 135, checkpoint: 3, goal: true, mirror: { offset: 103, scale: 1.08, phase: 2.8 } },
+  { x: 0, y: 450, width: 295, checkpoint: 0, mirror: { offset: 228, scale: 0.84, phase: 0.3, angleStep: 0, targetStep: 1 } },
+  { x: 375, y: 382, width: 170, checkpoint: 1, mirror: { offset: 132, scale: 0.78, phase: 1.7, angleStep: 0, targetStep: 1 } },
+  { x: 620, y: 312, width: 145, checkpoint: 2, mirror: { offset: 108, scale: 0.9, phase: 2.8, angleStep: 0, targetStep: 7 } },
+  { x: 825, y: 235, width: 135, checkpoint: 3, goal: true },
 ];
 const keys = { left: false, right: false, jump: false, run: false };
 const player = {
@@ -64,6 +64,9 @@ function resetGame() {
   game.jumpTrail = [];
   game.rewindPath = [];
   game.rewindElapsed = 0;
+  for (const platform of platforms) {
+    if (platform.mirror) platform.mirror.angleStep = 0;
+  }
   setMessage("Reach the sunlit platform.");
   releaseControls();
 }
@@ -73,6 +76,54 @@ function jump() {
   player.vy = -565;
   player.grounded = false;
   game.jumpTrail = [{ x: player.x, y: player.y }];
+}
+
+function findNearbyMirror() {
+  const playerX = player.x + player.width / 2;
+  const playerY = player.y + player.height;
+  let nearest = null;
+
+  for (const platform of platforms) {
+    if (!platform.mirror) continue;
+    const mirrorX = platform.x + platform.mirror.offset;
+    const distance = Math.hypot(playerX - mirrorX, playerY - platform.y);
+    if (distance <= 76 && (!nearest || distance < nearest.distance)) {
+      nearest = { mirror: platform.mirror, x: mirrorX, y: platform.y, distance };
+    }
+  }
+
+  return nearest;
+}
+
+function alignedMirrorCount() {
+  return platforms.reduce((count, platform) =>
+    count + Number(Boolean(platform.mirror && platform.mirror.angleStep === platform.mirror.targetStep)), 0);
+}
+
+function mirrorCount() {
+  return platforms.filter((platform) => platform.mirror).length;
+}
+
+function rotateMirror(mirror, direction) {
+  if (game.phase !== "playing") return;
+  mirror.angleStep = (mirror.angleStep + direction + 8) % 8;
+  const aligned = mirror.angleStep === mirror.targetStep;
+  const count = alignedMirrorCount();
+  const total = mirrorCount();
+  setMessage(
+    `${aligned ? "Mirror aligned" : "Mirror turned"} · ${count}/${total} heliostats aimed.`,
+    1.8,
+  );
+}
+
+function rotateNearbyMirror(direction) {
+  if (game.phase !== "playing") return;
+  const nearby = findNearbyMirror();
+  if (!nearby) {
+    setMessage("Stand beside a jade tablet to turn it.", 1.6);
+    return;
+  }
+  rotateMirror(nearby.mirror, direction);
 }
 
 function startRewind() {
@@ -151,6 +202,7 @@ function update(dt) {
     );
 
     if (platform) {
+      const reachedNewCheckpoint = platform.checkpoint > checkpoint.index;
       player.y = platform.y - player.height;
       player.vy = 0;
       player.grounded = true;
@@ -164,7 +216,7 @@ function update(dt) {
         player.vx = 0;
         releaseControls();
         setMessage("You made it. The valley is yours.", 0);
-      } else if (platform.checkpoint > 0) {
+      } else if (reachedNewCheckpoint) {
         setMessage(`Checkpoint ${String(platform.checkpoint).padStart(2, "0")} reached.`, 1.8);
       }
     } else {
@@ -242,8 +294,29 @@ function drawBackground() {
   context.fill();
 }
 
-function drawHeliostat(x, y, scale, phase) {
+function drawHeliostat(x, y, mirror) {
+  const { scale, phase, angleStep, targetStep } = mirror;
   const glintX = Math.sin(game.elapsed * 1.3 + phase) * 5;
+  const beamAngle = angleStep * Math.PI / 4 - Math.PI / 2;
+  const aligned = angleStep === targetStep;
+
+  context.save();
+  context.beginPath();
+  context.moveTo(x, y - 30 * scale);
+  context.lineTo(
+    x + Math.cos(beamAngle) * 78 * scale,
+    y - 30 * scale + Math.sin(beamAngle) * 78 * scale,
+  );
+  context.strokeStyle = aligned ? "rgba(246, 220, 145, 0.82)" : "rgba(125, 196, 158, 0.42)";
+  context.lineWidth = aligned ? 2 : 1;
+  context.setLineDash(aligned ? [] : [4, 5]);
+  if (aligned) {
+    context.shadowColor = "rgba(246, 220, 145, 0.8)";
+    context.shadowBlur = 9;
+  }
+  context.stroke();
+  context.restore();
+
   context.save();
   context.translate(x, y);
   context.scale(scale, scale);
@@ -261,7 +334,7 @@ function drawHeliostat(x, y, scale, phase) {
   context.fillRect(-6, -1, 12, 2);
 
   context.translate(0, -30);
-  context.rotate(-0.22);
+  context.rotate(-0.22 + angleStep * Math.PI / 4);
   context.beginPath();
   context.moveTo(-12, 13);
   context.lineTo(-10, -13);
@@ -312,7 +385,7 @@ function drawHeliostat(x, y, scale, phase) {
   context.stroke();
   context.fillStyle = "rgba(243, 230, 178, 0.88)";
   context.beginPath();
-  context.arc(glintX, -9, 1.7, 0, Math.PI * 2);
+  context.arc(glintX, -9, aligned ? 2.2 : 1.7, 0, Math.PI * 2);
   context.fill();
   context.restore();
 
@@ -337,12 +410,7 @@ function drawPlatforms() {
     }
 
     if (platform.mirror) {
-      drawHeliostat(
-        platform.x + platform.mirror.offset,
-        platform.y,
-        platform.mirror.scale,
-        platform.mirror.phase,
-      );
+      drawHeliostat(platform.x + platform.mirror.offset, platform.y, platform.mirror);
     }
   }
 }
@@ -490,6 +558,21 @@ function drawPlayer() {
 }
 
 function drawOverlay() {
+  context.textAlign = "left";
+  context.fillStyle = "rgba(224, 232, 214, 0.72)";
+  context.font = "10px monospace";
+  context.fillText(`TABLETS  ${alignedMirrorCount()}/${mirrorCount()}`, 22, 30);
+
+  const nearbyMirror = findNearbyMirror();
+  if (nearbyMirror) {
+    context.fillStyle = "rgba(9, 20, 14, 0.78)";
+    context.fillRect(nearbyMirror.x - 39, player.y - 22, 78, 16);
+    context.fillStyle = "#e7d49e";
+    context.textAlign = "center";
+    context.font = "9px monospace";
+    context.fillText("E / Q  TURN", nearbyMirror.x, player.y - 11);
+  }
+
   if (game.phase === "rewinding") {
     context.fillStyle = "rgba(203, 231, 192, 0.82)";
     context.font = "500 12px monospace";
@@ -539,12 +622,15 @@ function setControl(control, pressed) {
 
 function handleKeyDown(event) {
   const key = event.key.toLowerCase();
-  const controls = ["arrowleft", "arrowright", "arrowup", " ", "a", "d", "w", "shift"];
+  const controls = ["arrowleft", "arrowright", "arrowup", " ", "a", "d", "w", "shift", "e", "q"];
   if (controls.includes(key)) event.preventDefault();
 
   if (key === "arrowleft" || key === "a") setControl("left", true);
   if (key === "arrowright" || key === "d") setControl("right", true);
   if (key === "shift") setControl("run", true);
+  if ((key === "e" || key === "q") && !event.repeat) {
+    rotateNearbyMirror(key === "e" ? 1 : -1);
+  }
   if ((key === "arrowup" || key === " " || key === "w") && !event.repeat) {
     setControl("jump", true);
   }
@@ -564,6 +650,28 @@ function releaseControls() {
   keys.run = false;
 }
 
+function handleCanvasPointerDown(event) {
+  const bounds = canvas.getBoundingClientRect();
+  const x = (event.clientX - bounds.left) * WORLD.width / bounds.width;
+  const y = (event.clientY - bounds.top) * WORLD.height / bounds.height;
+  let nearest = null;
+
+  for (const platform of platforms) {
+    if (!platform.mirror) continue;
+    const mirrorX = platform.x + platform.mirror.offset;
+    const mirrorY = platform.y - 30;
+    const distance = Math.hypot(x - mirrorX, y - mirrorY);
+    if (distance <= 32 && (!nearest || distance < nearest.distance)) {
+      nearest = { mirror: platform.mirror, distance };
+    }
+  }
+
+  if (nearest) {
+    event.preventDefault();
+    rotateMirror(nearest.mirror, 1);
+  }
+}
+
 window.addEventListener("resize", resizeCanvas);
 window.addEventListener("keydown", handleKeyDown);
 window.addEventListener("keyup", handleKeyUp);
@@ -572,6 +680,7 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) releaseControls();
 });
 restartButton.addEventListener("click", resetGame);
+canvas.addEventListener("pointerdown", handleCanvasPointerDown);
 
 document.querySelectorAll("[data-control]").forEach((button) => {
   const control = button.dataset.control;
