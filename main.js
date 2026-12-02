@@ -5,6 +5,8 @@ const restartButton = document.querySelector("#restart");
 const nextLevelButton = document.querySelector("#next-level");
 const levelNoteElement = document.querySelector("#level-note");
 const levelTitleElement = document.querySelector("#level-title");
+const levelSelectorElement = document.querySelector("#level-select");
+const progressNoticeElement = document.querySelector("#progress-notice");
 
 const WORLD = { width: 960, height: 540 };
 const spotlightCanvas = document.createElement("canvas");
@@ -81,6 +83,7 @@ const LEVELS = [
     lightRequirement: "collectors",
   },
 ];
+const PROGRESS_STORAGE_KEY = "jade-heliostat-progress-v1";
 const keys = { left: false, right: false, jump: false, run: false, interact: false };
 const player = {
   x: 76, y: 410, width: 26, height: 40, vx: 0, vy: 0, grounded: true, facing: 1,
@@ -101,6 +104,7 @@ const game = {
   rewindPath: [],
   rewindElapsed: 0,
 };
+const progression = loadProgress();
 
 function getSolarPhase() {
   return (game.elapsed % SUN_CYCLE_SECONDS) / SUN_CYCLE_SECONDS * Math.PI * 2;
@@ -168,6 +172,97 @@ function setMessage(message, duration = 0) {
   statusElement.textContent = message;
 }
 
+function loadProgress() {
+  try {
+    const savedProgress = window.localStorage.getItem(PROGRESS_STORAGE_KEY);
+    if (savedProgress === null) return { completedLevels: [] };
+
+    const parsedProgress = JSON.parse(savedProgress);
+    if (!parsedProgress || !Array.isArray(parsedProgress.completedLevels)) {
+      throw new TypeError("Saved puzzle progress has an invalid format.");
+    }
+
+    const savedCompletions = new Set(
+      parsedProgress.completedLevels.filter(
+        (levelIndex) => Number.isInteger(levelIndex) && levelIndex >= 0 && levelIndex < LEVELS.length,
+      ),
+    );
+    const completedLevels = [];
+    for (let levelIndex = 0; levelIndex < LEVELS.length; levelIndex += 1) {
+      if (!savedCompletions.has(levelIndex)) break;
+      completedLevels.push(levelIndex);
+    }
+    return { completedLevels };
+  } catch (error) {
+    console.error("Unable to read saved puzzle progress.", error);
+    progressNoticeElement.hidden = false;
+    progressNoticeElement.textContent = "Saved progress couldn't be read; level unlocks are session-only.";
+    return { completedLevels: [] };
+  }
+}
+
+function saveProgress() {
+  try {
+    window.localStorage.setItem(
+      PROGRESS_STORAGE_KEY,
+      JSON.stringify({ completedLevels: progression.completedLevels }),
+    );
+    progressNoticeElement.hidden = true;
+    progressNoticeElement.textContent = "";
+  } catch (error) {
+    console.error("Unable to save puzzle progress.", error);
+    progressNoticeElement.hidden = false;
+    progressNoticeElement.textContent = "Progress couldn't be saved; level unlocks are session-only.";
+  }
+}
+
+function getUnlockedLevel() {
+  let unlockedLevel = 0;
+  while (
+    unlockedLevel < LEVELS.length - 1
+    && progression.completedLevels.includes(unlockedLevel)
+  ) {
+    unlockedLevel += 1;
+  }
+  return unlockedLevel;
+}
+
+function renderLevelSelector() {
+  levelSelectorElement.replaceChildren();
+  for (let levelIndex = 0; levelIndex < LEVELS.length; levelIndex += 1) {
+    const level = LEVELS[levelIndex];
+    const locked = levelIndex > getUnlockedLevel();
+    const completed = progression.completedLevels.includes(levelIndex);
+    const button = document.createElement("button");
+    const heading = document.createElement("span");
+    const status = document.createElement("span");
+    const stateLabel = completed
+      ? "Complete"
+      : locked
+        ? "Locked"
+        : levelIndex === game.levelIndex
+          ? "In progress"
+          : "Unlocked";
+
+    button.type = "button";
+    button.className = "level-button";
+    button.disabled = locked;
+    button.classList.toggle("is-current", levelIndex === game.levelIndex);
+    button.setAttribute("aria-label", `Level ${levelIndex + 1}: ${level.title} — ${stateLabel}`);
+    if (levelIndex === game.levelIndex) button.setAttribute("aria-current", "step");
+    heading.className = "level-button-heading";
+    heading.textContent = `0${levelIndex + 1} · ${level.title}`;
+    status.className = "level-button-status";
+    status.textContent = stateLabel;
+    button.append(heading, status);
+    button.addEventListener("click", () => {
+      unlockAudio();
+      startLevel(levelIndex, true);
+    });
+    levelSelectorElement.append(button);
+  }
+}
+
 function unlockAudio() {
   const AudioContextConstructor = window.AudioContext || window.webkitAudioContext;
   if (!AudioContextConstructor) return;
@@ -228,9 +323,16 @@ function playSound(effect) {
   }
 }
 
-function startLevel(levelIndex) {
+function startLevel(levelIndex, resetRun = levelIndex === 0) {
+  if (!Number.isInteger(levelIndex) || levelIndex < 0 || levelIndex >= LEVELS.length) {
+    throw new RangeError(`Unknown level index: ${levelIndex}`);
+  }
+  if (levelIndex > getUnlockedLevel()) {
+    setMessage("Complete the previous level to unlock this puzzle.", 2.2);
+    return;
+  }
   const level = LEVELS[levelIndex];
-  if (levelIndex === 0) {
+  if (resetRun) {
     game.score = 0;
     game.runTime = 0;
     game.completedLevels = 0;
@@ -287,6 +389,7 @@ function startLevel(levelIndex) {
   levelTitleElement.textContent = level.title;
   levelNoteElement.textContent = level.description;
   nextLevelButton.hidden = true;
+  renderLevelSelector();
   setMessage(level.startMessage);
   releaseControls();
 }
@@ -677,8 +780,14 @@ function finishGame() {
     game.completedLevels += 1;
     game.score += LEVEL_SCORE;
   }
+  if (!progression.completedLevels.includes(game.levelIndex)) {
+    progression.completedLevels.push(game.levelIndex);
+    progression.completedLevels.sort((first, second) => first - second);
+  }
+  saveProgress();
+  renderLevelSelector();
   releaseControls();
-  nextLevelButton.hidden = game.levelIndex === LEVELS.length - 1;
+  nextLevelButton.hidden = game.levelIndex >= getUnlockedLevel();
   setMessage(
     game.levelIndex === LEVELS.length - 1
       ? `All three puzzle courts are complete · +${LEVEL_SCORE}.`
@@ -1692,7 +1801,7 @@ restartButton.addEventListener("click", () => {
 });
 nextLevelButton.addEventListener("click", () => {
   unlockAudio();
-  if (game.phase === "won" && game.levelIndex < LEVELS.length - 1) {
+  if (game.phase === "won" && game.levelIndex < getUnlockedLevel()) {
     startLevel(game.levelIndex + 1);
   }
 });
